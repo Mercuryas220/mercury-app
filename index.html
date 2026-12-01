@@ -11001,9 +11001,10 @@ function supPosHtml(s){
   const jr=id=>{ const j=(JOBREG||[]).find(x=>x.id===id); return j?j.job_ref:''; };
   const plant=s.supplier_type==='plant_hire';
   const byYear={}; (SUPX.inv||[]).filter(i=>i.supplier_id===s.id).forEach(i=>{ byYear[i.invoice_date.slice(0,4)]=(byYear[i.invoice_date.slice(0,4)]||0)+Number(i.net_amount||0); });
-  return `<div class="grid kpis" style="margin-bottom:12px">${kpi('','🧾','Open POs',pos.filter(p=>['open','part_invoiced'].includes(p.status)).length,'')}
-      <div class="card kpi"><div class="spark">💷</div><div class="lbl">Spend this year</div><div class="val" style="font-size:18px">${supSpend(s.id)}</div></div>
-      ${kpi('','📦','Still to be invoiced',sumByCur(pos.filter(p=>['open','part_invoiced'].includes(p.status)),p=>Math.max(Number(p.total)-Number(p.invoiced),0)),'')}</div>
+  // POs raised (issued) this calendar year, not counting drafts or cancelled ones
+  const yr=String(new Date().getFullYear()), ytd=pos.filter(p=>p.issued_at&&String(p.issued_at).startsWith(yr)&&p.status!=='cancelled');
+  return `<div class="grid kpis" style="margin-bottom:12px">${kpi('','🧾','Total POs YTD',ytd.length,'')}
+      <div class="card kpi"><div class="spark">💷</div><div class="lbl">Total value YTD</div><div class="val" style="font-size:18px">${sumByCur(ytd,'total')}</div></div></div>
     <div class="card" style="overflow-x:auto"><table class="tbl"><thead><tr><th>PO</th><th>Job</th><th>Status</th><th style="text-align:right">Total</th><th style="text-align:right">Invoiced</th><th>Required by</th><th>Supplier reply</th>${plant?'<th>Hire</th>':''}<th></th></tr></thead><tbody>
     ${pos.map(p=>`<tr><td><b>${esc(p.po_ref||'Draft')}</b></td><td>${esc(jr(p.job_id))}</td><td>${esc(p.status)}</td><td style="text-align:right">${jobMoney(p.total,p.currency)}</td><td style="text-align:right">${jobMoney(p.invoiced,p.currency)}</td>
       <td>${p.required_by?jobDate(p.required_by):'—'}</td><td style="font-size:12px">${p.supplier_ack_at?'✓ Acknowledged':''}${p.supplier_delivery_date?`<div>Delivery: ${jobDate(p.supplier_delivery_date)}</div>`:''}${p.supplier_reply?`<div class="muted">${esc(p.supplier_reply)}</div>`:''}</td>
