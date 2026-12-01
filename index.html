@@ -748,6 +748,7 @@ function renderShell(){
       ${nb('poreg','🧾','Purchase Orders')}
       ${nb('suppinv','📑','Supplier Invoices')}
       ${nb('commercial','📊','Commercial')}
+      ${nb('creports','📈','Reports')}
       ${nb('xero','🔄','Send to Xero')}
       ${nl('👷 People &amp; Suppliers')}
       ${nb('engineers','👷','Engineers')}
@@ -5030,6 +5031,7 @@ function go(page){
     else if(page==='commercial')html=pageCommercial();
     else if(page==='xero')html=pageXero();
     else if(page==='settings')html=pageSettings();
+    else if(page==='creports')html=pageReportsC();
     else if(!CLIENT){ html=emptyState('👈','Choose a client','Pick a client from the dropdown above'+(PROFILE.role==='admin'?', the Clients page or HQ':'')+' to open their dashboard.'); }
     else if(page==='command')html=(PROFILE.role==='admin'&&VIEW!=='client'?pageCommand2():pageCommand());
     else if(page==='checkins')html=pageCheckins();
@@ -8000,6 +8002,256 @@ async function xoSetupSave(partyType,partyId,onlyEntity){
   if(r.error||!r.data||!r.data.length) return 'Saved, but the Xero link wasn’t: '+(r.error?poFriendlyError(r.error):'no permission')+'. You can link it on the Send to Xero page.';
   if(typeof XO!=='undefined') XO=null;   // Send to Xero page reloads with the new link
   return '';
+}
+
+/* ===================================================================
+   REPORTS — commercial reports to view, filter, download (CSV) or print.
+   Same figures as the Commercial dashboard and the job P&L.
+   Filters: date range, trading company, clients, project owners /
+   managers, suppliers (and status where it applies).
+   =================================================================== */
+let REP=null, REP_ERR=null, REP_LOADING=false;
+let REP_F={type:'pnl_month', range:'ytd', from:'', to:'', entity:'all', clients:[], owners:[], suppliers:[], status:'all'};
+TITLES.creports='Reports';
+const REP_TYPES=[
+  ['pnl_month','P&L by month','Customer invoices less supplier invoices and labour, month by month','margins.view'],
+  ['job_pnl','Job P&L','Every job: value, budget, costs, invoiced and forecast profit','margins.view'],
+  ['pos','Purchase orders','POs issued, with what has been invoiced against them','po.view'],
+  ['spend','Spend by supplier','PO value, invoiced and paid, supplier by supplier','po.view'],
+  ['sup_inv','Supplier invoices','Every supplier invoice and credit note, with paid status','po.view'],
+  ['cust_inv','Customer invoices','Every customer invoice and credit note, with paid status','jobs.view'],
+  ['quotes','Quotes','Quotes raised, their value and what happened to them','quotes.view'],
+  ['clients','By client','Each client: quotes, jobs won, win rate, value won, invoiced and paid','quotes.view']];
+/* trading companies shown as regions on the reports */
+const REP_REGION={UK:'UK',ES:'EU',US:'USA'};
+const repRegion=c=>REP_REGION[c]||c;
+const REP_RANGES=[['ytd','This year'],['last_year','Last year'],['month','This month'],['last_month','Last month'],['l12','Last 12 months'],['all','All time'],['custom','Choose dates…']];
+
+function repRange(){
+  const d=new Date(), y=d.getFullYear(), m=d.getMonth(), f=REP_F;
+  switch(f.range){
+    case 'ytd': return [y+'-01-01', ymd(d)];
+    case 'last_year': return [(y-1)+'-01-01', (y-1)+'-12-31'];
+    case 'month': return [ymd(new Date(y,m,1)), ymd(new Date(y,m+1,0))];
+    case 'last_month': return [ymd(new Date(y,m-1,1)), ymd(new Date(y,m,0))];
+    case 'l12': return [ymd(new Date(y,m-11,1)), ymd(d)];
+    case 'custom': return [f.from||'', f.to||''];
+    default: return ['',''];
+  }
+}
+const repInRange=(d)=>{ const [a,b]=repRange(), x=String(d||'').slice(0,10); if(!x) return !a&&!b; return (!a||x>=a)&&(!b||x<=b); };
+
+async function repLoad(){
+  if(REP_LOADING) return; REP_LOADING=true; REP_ERR=null;
+  try{
+    await poEnsurePerms();
+    if(!JOBREG_ENTITIES.length){ const e=await sb.from('trading_entities').select('*').order('code'); JOBREG_ENTITIES=e.data||[]; }
+    if(!SUPPLIERS||!SUPPLIERS.length) await loadSuppliers();
+    const can=p=>jobCan(p), none=()=>Promise.resolve([]);
+    const [jobs,pnl,pos,inv,bill,quotes,labour]=await Promise.all([
+      can('jobs.view')?jobFetchAll(()=>sb.from('jobs').select('id,job_ref,title,client_id,entity_code,currency,status,created_at,archived_at,job_manager')):none(),
+      can('margins.view')?jobFetchAll(()=>sb.from('job_pnl').select('*')):none(),
+      can('po.view')?jobFetchAll(()=>sb.from('purchase_orders').select('id,po_ref,job_id,supplier_id,currency,status,total,invoiced,issued_at,created_at')):none(),
+      can('po.view')?jobFetchAll(()=>sb.from('supplier_invoices').select('*')):none(),
+      can('jobs.view')?jobFetchAll(()=>sb.from('job_billing_stages').select('id,job_id,label,stage_type,amount,status,xero_invoice_no,invoice_date,invoiced_amount,payment_status,paid_date')):none(),
+      can('quotes.view')?jobFetchAll(()=>sb.from('quotes').select('id,quote_ref,revision,title,client_id,entity_code,currency,status,total_sell,job_id,project_owner,archived_at,created_at,issued_at')):none(),
+      can('cost_rates.view')?jobFetchAll(()=>sb.from('labour_entries').select('job_id,cost_amount,work_date,status').eq('status','confirmed')):none()]);
+    REP={jobs,pnl,pos,inv,bill,quotes,labour,at:new Date().toISOString()};
+  }catch(e){ REP_ERR=e.message||String(e); REP=null; }
+  REP_LOADING=false;
+  if(CURRENT==='creports') go('creports');
+}
+function repJob(id){ return (REP&&REP._jobs||{})[id]||{}; }
+function repSupName(id){ const s=(SUPPLIERS||[]).find(x=>x.id===id); return s?s.name:'—'; }
+/* does a row pass the company / client / owner / supplier filters? */
+function repKeep({entity,client,owner,supplier}){
+  const f=REP_F;
+  if(f.entity!=='all' && entity!==f.entity) return false;
+  if(f.clients.length && !f.clients.includes(client)) return false;
+  if(f.owners.length && !f.owners.includes(owner)) return false;
+  if(f.suppliers.length && !f.suppliers.includes(supplier)) return false;
+  return true;
+}
+const repMoney=(v,c)=>jobMoney(Number(v||0),c||'GBP');
+const repPct=v=>v==null||v===''||isNaN(v)?'—':(Number(v)*100).toFixed(1)+'%';   // margins are stored as fractions (0.25 = 25%), as on the Commercial page
+
+/* each report returns {cols:[[key,label,kind]], rows:[{...}], totals:{key:{cur:amount}}, note} ; kind: text|date|money|pct|num */
+function repBuild(){
+  const R=REP; R._jobs=Object.fromEntries(R.jobs.map(j=>[j.id,j]));
+  const J=repJob, t=REP_F.type, st=REP_F.status;
+  const jobKeep=j=>repKeep({entity:j.entity_code,client:j.client_id,owner:j.job_manager,supplier:null});
+  const payName={paid:'Paid',part_paid:'Part paid',unpaid:'Unpaid'};
+  if(t==='job_pnl'){
+    const rows=R.pnl.filter(p=>!p.archived_at).map(p=>({...J(p.job_id),...p})).filter(p=>jobKeep(p)&&repInRange(p.created_at)&&(st==='all'||p.status===st))
+      .map(p=>({job:p.job_ref,title:p.title,client:jobClientName(p.client_id),owner:qOwnerName(p.job_manager),status:p.status,cur:p.currency,
+        value:p.revised_value,budget:p.revised_budget,committed:p.committed,actual:p.actual,invoiced:p.invoiced,gp:p.forecast_gp,margin:p.forecast_margin,rag:p.rag}));
+    return {cols:[['job','Job'],['title','Title'],['client','Client'],['owner','Owner / manager'],['status','Status'],['value','Contract value','money'],['budget','Budget','money'],['committed','Committed','money'],['actual','Actual cost','money'],['invoiced','Invoiced','money'],['gp','Forecast GP','money'],['margin','Forecast margin','pct'],['rag','RAG']],
+      rows, statuses:[...new Set(R.pnl.map(p=>p.status))], note:'Jobs created in the date range.'};
+  }
+  if(t==='pos'){
+    const rows=R.pos.filter(p=>p.issued_at&&p.status!=='cancelled').map(p=>{ const j=J(p.job_id); return {p,j}; })
+      .filter(({p,j})=>repKeep({entity:j.entity_code,client:j.client_id,owner:j.job_manager,supplier:p.supplier_id})&&repInRange(p.issued_at)&&(st==='all'||p.status===st))
+      .sort((a,b)=>String(b.p.issued_at).localeCompare(String(a.p.issued_at)))
+      .map(({p,j})=>({po:p.po_ref,date:p.issued_at,supplier:repSupName(p.supplier_id),job:j.job_ref||'',client:jobClientName(j.client_id),owner:qOwnerName(j.job_manager),status:p.status,cur:p.currency,
+        total:p.total,invoiced:p.invoiced,left:Math.max(Number(p.total||0)-Number(p.invoiced||0),0)}));
+    return {cols:[['po','PO'],['date','Issued','date'],['supplier','Supplier'],['job','Job'],['client','Client'],['owner','Owner / manager'],['status','Status'],['total','PO value','money'],['invoiced','Invoiced','money'],['left','Still to invoice','money']],
+      rows, statuses:[...new Set(R.pos.map(p=>p.status))], note:'POs issued in the date range (not drafts or cancelled).'};
+  }
+  if(t==='spend'){
+    const by={};
+    R.pos.filter(p=>p.issued_at&&p.status!=='cancelled').forEach(p=>{ const j=J(p.job_id);
+      if(!repKeep({entity:j.entity_code,client:j.client_id,owner:j.job_manager,supplier:p.supplier_id})||!repInRange(p.issued_at)) return;
+      const k=p.supplier_id+'|'+p.currency, r=by[k]=by[k]||{supplier:repSupName(p.supplier_id),cur:p.currency,pos:0,value:0,invoiced:0,paid:0,unpaid:0};
+      r.pos++; r.value+=Number(p.total||0); });
+    const poCur=Object.fromEntries(R.pos.map(p=>[p.id,p.currency]));
+    R.inv.filter(i=>i.status!=='void'&&repInRange(i.invoice_date)).forEach(i=>{ const j=J(i.job_id); const po=R.pos.find(p=>p.id===i.po_id)||{};
+      if(!repKeep({entity:j.entity_code,client:j.client_id,owner:j.job_manager,supplier:i.supplier_id})) return;
+      const c=poCur[i.po_id]||'GBP', k=i.supplier_id+'|'+c, r=by[k]=by[k]||{supplier:repSupName(i.supplier_id),cur:c,pos:0,value:0,invoiced:0,paid:0,unpaid:0};
+      const gross=Number(i.net_amount||0)+Number(i.vat_amount||0); r.invoiced+=Number(i.net_amount||0);
+      if((i.payment_status||'unpaid')==='paid') r.paid+=gross; else r.unpaid+=gross; });
+    const rows=Object.values(by).sort((a,b)=>b.value+b.invoiced-(a.value+a.invoiced));
+    return {cols:[['supplier','Supplier'],['pos','POs issued','num'],['value','PO value','money'],['invoiced','Invoiced (net)','money'],['paid','Paid (incl. VAT)','money'],['unpaid','Not yet paid (incl. VAT)','money']],
+      rows, note:'POs issued, and invoices dated, in the date range.'};
+  }
+  if(t==='sup_inv'){
+    const poBy=Object.fromEntries(R.pos.map(p=>[p.id,p]));
+    const rows=R.inv.filter(i=>{ const j=J(i.job_id), s2=i.status==='void'?'void':(i.payment_status||'unpaid');
+        return repKeep({entity:j.entity_code,client:j.client_id,owner:j.job_manager,supplier:i.supplier_id})&&repInRange(i.invoice_date)&&(st==='all'?i.status!=='void':s2===st); })
+      .sort((a,b)=>String(b.invoice_date).localeCompare(String(a.invoice_date)))
+      .map(i=>{ const j=J(i.job_id), po=poBy[i.po_id]||{}; return {inv:i.invoice_no,date:i.invoice_date,supplier:repSupName(i.supplier_id),po:po.po_ref||'',job:j.job_ref||'',client:jobClientName(j.client_id),owner:qOwnerName(j.job_manager),cur:po.currency||'GBP',
+        net:i.net_amount,vat:i.vat_amount,total:Number(i.net_amount||0)+Number(i.vat_amount||0),status:i.status==='void'?'Void':(payName[i.payment_status||'unpaid']||i.payment_status),paid:i.paid_date||'',upfront:i.paid_upfront?'Yes':'',xero:i.xero_bill_id?'Yes':''}; });
+    return {cols:[['inv','Invoice'],['date','Date','date'],['supplier','Supplier'],['po','PO'],['job','Job'],['client','Client'],['owner','Owner / manager'],['net','Net','money'],['vat','VAT','money'],['total','Total','money'],['status','Status'],['paid','Paid on','date'],['upfront','Paid upfront'],['xero','In Xero']],
+      rows, statuses:['paid','part_paid','unpaid','void'], statusNames:{...payName,void:'Void'}, note:'Invoices dated in the date range. Paid status comes from Xero.'};
+  }
+  if(t==='cust_inv'){
+    const rows=R.bill.filter(b=>b.status==='invoiced').map(b=>({b,j:J(b.job_id)}))
+      .filter(({b,j})=>repKeep({entity:j.entity_code,client:j.client_id,owner:j.job_manager,supplier:null})&&repInRange(b.invoice_date)&&(st==='all'||(b.payment_status||'unpaid')===st))
+      .sort((a,b)=>String(b.b.invoice_date).localeCompare(String(a.b.invoice_date)))
+      .map(({b,j})=>({inv:b.xero_invoice_no||'',date:b.invoice_date,job:j.job_ref||'',client:jobClientName(j.client_id),owner:qOwnerName(j.job_manager),stage:b.label,cur:j.currency||'GBP',
+        amount:b.invoiced_amount!=null?b.invoiced_amount:b.amount,status:payName[b.payment_status||'unpaid']||b.payment_status,paid:b.paid_date||''}));
+    return {cols:[['inv','Invoice'],['date','Date','date'],['job','Job'],['client','Client'],['owner','Owner / manager'],['stage','Stage'],['amount','Amount (net)','money'],['status','Status'],['paid','Paid on','date']],
+      rows, statuses:['paid','part_paid','unpaid'], statusNames:payName, note:'Invoices dated in the date range. Negative amounts are credit notes.'};
+  }
+  if(t==='quotes'){
+    const qn={lead:'Lead',pending:'Pending',issued:'Issued',accepted:'Won',rejected:'Lost',expired:'Expired'};
+    const rows=R.quotes.filter(q=>!q.archived_at&&repKeep({entity:q.entity_code,client:q.client_id,owner:q.project_owner,supplier:null})&&repInRange(q.issued_at||q.created_at)&&(st==='all'||q.status===st||(st==='accepted'&&q.job_id)))
+      .sort((a,b)=>String(b.issued_at||b.created_at).localeCompare(String(a.issued_at||a.created_at)))
+      .map(q=>({quote:q.quote_ref+(q.revision>1?' Rev '+(q.revision-1):''),date:q.issued_at||q.created_at,title:q.title,client:jobClientName(q.client_id),owner:qOwnerName(q.project_owner),
+        status:q.job_id?'Won':(qn[q.status]||q.status),cur:q.currency,value:q.total_sell,job:q.job_id?(J(q.job_id).job_ref||'Yes'):''}));
+    const won=rows.filter(r=>r.status==='Won').length, decided=rows.filter(r=>['Won','Lost'].includes(r.status)).length;
+    return {cols:[['quote','Quote'],['date','Issued / raised','date'],['title','Title'],['client','Client'],['owner','Owner'],['status','Status'],['value','Value','money'],['job','Job']],
+      rows, statuses:Object.keys(qn), statusNames:qn, note:`Quotes issued (or raised) in the date range.${decided?` Won ${won} of ${decided} decided (${Math.round(won/decided*100)}%).`:''}`};
+  }
+  if(t==='clients'){
+    const by={}, row=(cid,cur)=>{ const k=cid+'|'+(cur||'GBP'); return by[k]=by[k]||{client:jobClientName(cid),cur:cur||'GBP',quotes:0,qvalue:0,won:0,lost:0,jobs:0,wonValue:0,invoiced:0,paid:0,unpaid:0,gp:null}; };
+    R.quotes.filter(q=>!q.archived_at&&q.issued_at&&repKeep({entity:q.entity_code,client:q.client_id,owner:q.project_owner,supplier:null})&&repInRange(q.issued_at)).forEach(q=>{
+      const r=row(q.client_id,q.currency); r.quotes++; r.qvalue+=Number(q.total_sell||0);
+      if(q.job_id||q.status==='accepted') r.won++; else if(q.status==='rejected') r.lost++; });
+    const pnlBy=Object.fromEntries(R.pnl.map(p=>[p.job_id,p]));
+    R.jobs.filter(j=>!j.archived_at&&jobKeep(j)&&repInRange(j.created_at)).forEach(j=>{
+      const r=row(j.client_id,j.currency), p=pnlBy[j.id]; r.jobs++;
+      if(p){ r.wonValue+=Number(p.revised_value||0); if(p.forecast_gp!=null) r.gp=(r.gp||0)+Number(p.forecast_gp); } });
+    R.bill.filter(b=>b.status==='invoiced'&&repInRange(b.invoice_date)).forEach(b=>{ const j=J(b.job_id); if(!jobKeep(j)) return;
+      const r=row(j.client_id,j.currency), v=Number(b.invoiced_amount!=null?b.invoiced_amount:b.amount||0); r.invoiced+=v;
+      if((b.payment_status||'unpaid')==='paid') r.paid+=v; else r.unpaid+=v; });
+    const rows=Object.values(by).map(r=>({...r,rate:r.won+r.lost?r.won/(r.won+r.lost):null})).sort((a,b)=>b.wonValue+b.invoiced-(a.wonValue+a.invoiced));
+    const cols=[['client','Client'],['quotes','Quotes issued','num'],['qvalue','Value quoted','money'],['won','Quotes won','num'],['rate','Win rate','pct'],['jobs','Jobs started','num'],['wonValue','Value of jobs','money'],['invoiced','Invoiced (net)','money'],['paid','Paid','money'],['unpaid','Not yet paid','money']];
+    if(jobCan('margins.view')) cols.push(['gp','Forecast GP','money']);
+    return {cols, rows, note:'Quotes issued, jobs started and invoices dated in the date range. Win rate = won ÷ (won + lost).'};
+  }
+  // P&L by month
+  const months={}, add=(d,c,k,v)=>{ const m=String(d||'').slice(0,7); if(!m) return; const key=m+'|'+(c||'GBP'); const r=months[key]=months[key]||{month:m,cur:c||'GBP',sales:0,suppliers:0,labour:0}; r[k]+=Number(v||0); };
+  R.bill.filter(b=>b.status==='invoiced'&&repInRange(b.invoice_date)).forEach(b=>{ const j=J(b.job_id); if(jobKeep(j)) add(b.invoice_date,j.currency,'sales',b.invoiced_amount!=null?b.invoiced_amount:b.amount); });
+  const poCur=Object.fromEntries(R.pos.map(p=>[p.id,p.currency]));
+  R.inv.filter(i=>i.status!=='void'&&repInRange(i.invoice_date)).forEach(i=>{ const j=J(i.job_id); if(repKeep({entity:j.entity_code,client:j.client_id,owner:j.job_manager,supplier:i.supplier_id})) add(i.invoice_date,poCur[i.po_id]||j.currency,'suppliers',i.net_amount); });
+  R.labour.filter(l=>repInRange(l.work_date)).forEach(l=>{ const j=J(l.job_id); if(jobKeep(j)&&!REP_F.suppliers.length) add(l.work_date,j.currency,'labour',l.cost_amount); });
+  const rows=Object.values(months).sort((a,b)=>a.month.localeCompare(b.month)||a.cur.localeCompare(b.cur)).map(r=>{ const gp=r.sales-r.suppliers-r.labour;
+    return {month:new Date(r.month+'-01T00:00:00').toLocaleDateString('en-GB',{month:'short',year:'numeric'}),cur:r.cur,sales:r.sales,suppliers:r.suppliers,labour:r.labour,gp,margin:r.sales>0?gp/r.sales:null}; });
+  return {cols:[['month','Month'],['sales','Invoiced to clients','money'],['suppliers','Supplier invoices','money'],['labour','Labour cost','money'],['gp','Gross profit','money'],['margin','Margin','pct']],
+    rows, note:'Invoice-based: customer invoices and supplier invoices by their invoice date, confirmed labour by work date (all net of VAT).'+(jobCan('cost_rates.view')?'':' Labour isn’t included — your role can’t see cost rates.')};
+}
+function repTotals(rep){
+  const tot={}; rep.cols.filter(c=>c[2]==='money'||c[2]==='num').forEach(([k,,kind])=>{ tot[k]={}; rep.rows.forEach(r=>{ const c=kind==='num'?'':(r.cur||'GBP'); tot[k][c]=(tot[k][c]||0)+Number(r[k]||0); }); });
+  return tot;
+}
+function repCell(r,[k,,kind]){
+  const v=r[k];
+  if(kind==='money') return v==null||v===''?'—':repMoney(v,r.cur);
+  if(kind==='pct') return repPct(v);
+  if(kind==='date') return v?jobDate(v):'';
+  return esc(v==null?'':String(v));
+}
+function pageReportsC(){
+  if(PROFILE.role!=='admin') return emptyState('🔒','Mercury staff only','Only visible to the Mercury team.');
+  if(REP===null&&!REP_ERR){ repLoad(); return emptyState('⏳','Loading reports…','Gathering jobs, POs and invoices.'); }
+  if(REP_ERR) return emptyState('⚠','Could not load the reports',esc(REP_ERR)+`<div style="margin-top:10px"><button class="btn-ghost" onclick="REP_ERR=null;REP=null;go('creports')">Try again</button></div>`);
+  const types=REP_TYPES.filter(x=>jobCan(x[3]));
+  if(!types.length) return emptyState('🔒','No reports available','Your role can’t see the figures these reports use.');
+  if(!types.some(x=>x[0]===REP_F.type)) REP_F.type=types[0][0];
+  const rep=repBuild(), tot=repTotals(rep), f=REP_F, [a,b]=repRange();
+  const opt=(v,l,cur)=>`<option value="${esc(v)}" ${v===cur?'selected':''}>${esc(l)}</option>`;
+  const usesSupplier=['pos','spend','sup_inv','pnl_month'].includes(f.type);
+  const usesOwner=true;
+  const owners=[...new Set(REP.jobs.map(j=>j.job_manager).concat(REP.quotes.map(q=>q.project_owner)).filter(Boolean))].map(id=>[id,qOwnerName(id)]).sort((x,y)=>x[1].localeCompare(y[1]));
+  const clients=(CLIENTS||[]).filter(c=>!c.archived_at||f.clients.includes(c.id)).map(c=>[c.id,c.name]).sort((x,y)=>x[1].localeCompare(y[1]));
+  const sups=(SUPPLIERS||[]).map(s=>[s.id,s.name]).sort((x,y)=>x[1].localeCompare(y[1]));
+  const picker=(key,label,list)=>{ const chosen=f[key];
+    return `<div class="fld" style="min-width:200px;flex:1"><label>${label}</label>
+      <select style="width:100%" onchange="if(this.value){REP_F.${key}.push(this.value);go('creports')}"><option value="">${chosen.length?'＋ Add another…':'All — or pick to narrow down…'}</option>${list.filter(([id])=>!chosen.includes(id)).map(([id,n])=>opt(id,n,'')).join('')}</select>
+      ${chosen.length?`<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:5px">${chosen.map(id=>`<span class="chip" style="cursor:pointer" title="Remove" onclick="REP_F.${key}=REP_F.${key}.filter(x=>x!=='${id}');go('creports')">${esc((list.find(x=>x[0]===id)||[,'?'])[1])} ✕</span>`).join('')}</div>`:''}</div>`; };
+  const statusSel=rep.statuses?`<div class="fld" style="min-width:150px"><label>Status</label><select onchange="REP_F.status=this.value;go('creports')">${opt('all','All','x'===f.status?'':f.status)}${rep.statuses.map(s=>opt(s,(rep.statusNames||{})[s]||s,f.status)).join('')}</select></div>`:'';
+  const totRow=rep.cols.map((c,i)=>{ if(i===0) return `<td><b>Total</b> <span class="muted">(${rep.rows.length})</span></td>`; const t=tot[c[0]]; if(!t) return '<td></td>';
+      return `<td style="text-align:right"><b>${Object.keys(t).sort().map(cur=>c[2]==='num'?t[cur]:repMoney(t[cur],cur)).join('<br>')}</b></td>`; }).join('');
+  const table=`<div class="card" style="overflow-x:auto;padding:8px 10px"><table class="tbl" id="repTable"><thead><tr>${rep.cols.map(c=>`<th${['money','pct','num'].includes(c[2])?' style="text-align:right"':''}>${esc(c[1])}</th>`).join('')}</tr></thead>
+      <tbody>${rep.rows.map(r=>`<tr>${rep.cols.map(c=>`<td${['money','pct','num'].includes(c[2])?' style="text-align:right;white-space:nowrap"':''}>${repCell(r,c)}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${rep.cols.length}" class="muted" style="padding:14px">Nothing matches these filters.</td></tr>`}</tbody>
+      ${rep.rows.length?`<tfoot><tr style="border-top:2px solid var(--line2)">${totRow}</tr></tfoot>`:''}</table></div>`;
+  return `<div class="sechead"><h3>📈 Reports</h3><span class="sub">${REP.at?'Figures as of '+xoWhen(REP.at):''}</span><span class="line"></span>
+      <button class="btn-ghost" onclick="REP=null;go('creports')">Refresh figures</button></div>
+    <div class="jtabs" style="margin-bottom:12px;flex-wrap:wrap">${types.map(([k,l])=>`<button class="jtab ${f.type===k?'on':''}" onclick="REP_F.type='${k}';REP_F.status='all';go('creports')">${l}</button>`).join('')}</div>
+    <div class="card" style="padding:12px 14px;margin-bottom:12px">
+      <div class="muted" style="font-size:12.5px;margin-bottom:8px">${esc((types.find(x=>x[0]===f.type)||[])[2]||'')}</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start">
+        <div class="fld" style="min-width:160px"><label>Date range</label><select onchange="REP_F.range=this.value;go('creports')">${REP_RANGES.map(([k,l])=>opt(k,l,f.range)).join('')}</select>
+          ${f.range==='custom'?`<div style="display:flex;gap:4px;margin-top:5px"><input type="date" value="${esc(f.from)}" onchange="REP_F.from=this.value;go('creports')"><input type="date" value="${esc(f.to)}" onchange="REP_F.to=this.value;go('creports')"></div>`:`<div class="muted" style="font-size:11.5px;margin-top:4px">${a||b?`${a?jobDate(a):'start'} – ${b?jobDate(b):'today'}`:'Everything'}</div>`}</div>
+        <div class="fld"><label>Region</label><div style="display:flex;gap:4px">${[['all','All']].concat(JOBREG_ENTITIES.map(e=>[e.code,repRegion(e.code)])).map(([k,l])=>`<button class="${f.entity===k?'btn':'btn-ghost'}" style="width:auto;padding:7px 12px" onclick="REP_F.entity='${k}';go('creports')">${esc(l)}</button>`).join('')}</div></div>
+        ${picker('clients','Clients',clients)}
+        ${usesOwner?picker('owners','Project owners / managers',owners):''}
+        ${usesSupplier?picker('suppliers','Suppliers',sups):''}
+        ${statusSel}
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap">
+        <button class="btn" style="width:auto" onclick="repCsv()">⬇ Download (CSV / Excel)</button>
+        <button class="btn-ghost" onclick="repPrint()">🖨 Print / save as PDF</button>
+        ${f.clients.length||f.owners.length||f.suppliers.length||f.entity!=='all'||f.status!=='all'?`<button class="btn-ghost" onclick="REP_F={...REP_F,entity:'all',clients:[],owners:[],suppliers:[],status:'all'};go('creports')">Clear filters</button>`:''}
+        <span class="muted" style="font-size:12px">${esc(rep.note||'')}</span></div></div>
+    ${table}`;
+}
+function repTitle(){ const t=(REP_TYPES.find(x=>x[0]===REP_F.type)||[])[1]||'Report', [a,b]=repRange(); return `${t}${a||b?` — ${a?jobDate(a):'start'} to ${b?jobDate(b):'today'}`:' — all time'}`; }
+function repFilterText(){
+  const f=REP_F, parts=[];
+  if(f.entity!=='all') parts.push('Region: '+repRegion(f.entity));
+  if(f.clients.length) parts.push('Clients: '+f.clients.map(jobClientName).join(', '));
+  if(f.owners.length) parts.push('Owners: '+f.owners.map(qOwnerName).join(', '));
+  if(f.suppliers.length) parts.push('Suppliers: '+f.suppliers.map(repSupName).join(', '));
+  if(f.status!=='all') parts.push('Status: '+f.status);
+  return parts.join(' · ');
+}
+function repCsv(){
+  const rep=repBuild(), q=v=>{ const s=v==null?'':String(v); return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s; };
+  const cols=rep.cols.concat(rep.cols.some(c=>c[2]==='money')?[['cur','Currency']]:[]);
+  const val=(r,[k,,kind])=>kind==='money'?(r[k]==null||r[k]===''?'':Number(r[k]).toFixed(2)):kind==='pct'?(r[k]==null?'':(Number(r[k])*100).toFixed(1)):kind==='date'?String(r[k]||'').slice(0,10):r[k];
+  const lines=[q(repTitle()), q(repFilterText()), '', cols.map(c=>q(c[1])).join(',')].concat(rep.rows.map(r=>cols.map(c=>q(val(r,c))).join(',')));
+  const blob=new Blob(['﻿'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download=repTitle().replace(/[^\w\- ]+/g,'').replace(/\s+/g,'_').slice(0,80)+'.csv'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+function repPrint(){
+  const tbl=el('repTable'); if(!tbl) return;
+  const w=window.open('','_blank'); if(!w) return alert('Allow pop-ups for this site to print.');
+  w.document.write(`<!DOCTYPE html><html><head><title>${esc(repTitle())}</title><style>body{font-family:Arial,sans-serif;font-size:11px;margin:18px;color:#111}h2{margin:0 0 4px;font-size:16px}.f{color:#555;margin-bottom:10px}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #ddd;padding:4px 6px;text-align:left;vertical-align:top}th{background:#f2f2f2}tfoot td{border-top:2px solid #999}.chip{display:inline}@page{size:landscape;margin:12mm}</style></head>
+    <body><h2>Mercury — ${esc(repTitle())}</h2><div class="f">${esc(repFilterText()||'All clients, owners and suppliers')} · printed ${esc(xoWhen(new Date().toISOString()))}</div>${tbl.outerHTML}</body></html>`);
+  w.document.close(); w.focus(); setTimeout(()=>w.print(),300);
 }
 
 /* ===================================================================
