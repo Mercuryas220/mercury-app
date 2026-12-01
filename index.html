@@ -9195,7 +9195,7 @@ function clDetailsHtml(){
     </div>
     <div class="card"><h4 style="margin:0 0 10px">Commercial details <span class="muted" style="font-weight:500;font-size:12px">· never shown to the client</span></h4>
       <div class="frow"><div class="fld"><label>Trading company</label><select id="ca_ent" ${dis}>${clEntityOptions(a.entity_code)}</select></div>
-        <div class="fld"><label>Payment terms (days)</label><input type="number" min="0" max="365" id="ca_terms" ${dis} value="${a.payment_terms_days??''}" placeholder="e.g. 30"></div></div>
+        <div class="fld"><label>Payment terms (days)</label><input type="number" min="0" max="365" id="ca_terms" ${dis} value="${a.payment_terms_days??''}" placeholder="Blank = standard terms"><div class="muted" style="font-size:11.5px;margin-top:3px">Used for the due date on invoices sent to Xero. Leave blank to use the standard terms (Send to Xero → Settings).</div></div></div>
       <div class="fld"><label>Billing address</label><textarea id="ca_bill" ${dis} rows="3">${esc(a.billing_address||'')}</textarea></div>
       <div class="frow"><div class="fld"><label>Accounts contact</label><input id="ca_acc" ${dis} value="${esc(a.accounts_contact||'')}"></div>
         <div class="fld"><label>Accounts email</label><input id="ca_accem" type="email" ${dis} value="${esc(a.accounts_email||'')}"></div></div>
