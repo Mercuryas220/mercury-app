@@ -9301,7 +9301,7 @@ async function pplAddSave(){
 async function openPersonRecord(id, tab){ PREC={id, tab:tab||'details'}; if(PPL===null) await pplLoad(); go('personrec'); }
 function pplRec(){ return PPL&&PPL.workers.find(w=>w.id===PREC.id); }
 function pplTab(t){ PREC.tab=t; document.querySelectorAll('#precTabs .jtab').forEach(b=>b.classList.toggle('on',b.dataset.t===t)); const p=el('precPane'); if(p){ p.innerHTML=pplPaneHtml(); pplAfter(); } }
-function pplAfter(){ pplFillPhotos(el('content')); if(PREC.tab==='jobs') pplLoadHours(); }
+function pplAfter(){ pplFillPhotos(el('content')); if(PREC.tab==='jobs') pplLoadHours(); if(PREC.tab==='details') pplLoginFill(); }
 function pagePersonRec(){
   if(PROFILE.role!=='admin') return emptyState('🔒','Mercury staff only','');
   if(PPL===null){ pplLoad(); return emptyState('⏳','Loading…','One moment.'); }
@@ -9344,9 +9344,66 @@ function pplDetailsHtml(){
       <h4 style="margin:16px 0 10px">Type and costing</h4>
       <div class="frow"><div class="fld"><label>Type</label><select id="pd_type" ${ce?'':'disabled'}>${Object.entries(PPL_TYPES).map(([k,v])=>`<option value="${k}" ${k===w.worker_type?'selected':''}>${v[0]}</option>`).join('')}</select></div>
         <div class="fld"><label>Invoiced by (agency / own company)</label><select id="pd_sup" ${ce?'':'disabled'}><option value="">— none —</option>${PPL.sup.map(x=>`<option value="${x.id}" ${x.id===w.supplier_id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></div></div>
-      ${ce?`<button class="btn-ghost" onclick="pplSaveType()">Save type</button>`:'<div class="muted" style="font-size:12px">Only Directors and Commercial can change the type and who invoices.</div>'}
+      ${ce?`<button class="btn-ghost" onclick="pplSaveType()">Save type</button>`:'<div class="muted" style="font-size:12px">Only Directors, System Admin and the Leadership Team can change the type and who invoices.</div>'}
       <span class="savemsg" id="ptMsg"></span>
-    </div></div>`;
+    </div></div>
+    ${MYPERMS===null||jobCan('users.manage')?'<div class="card" id="pplLoginBox" style="margin-top:12px"><h4 style="margin:0 0 6px">Platform login</h4><div class="muted" style="font-size:12.5px">Checking…</div></div>':''}`;
+}
+/* ---------- engineer platform login (Directors / System Admin) ----------
+   An engineer's login is matched to them by the EMAIL on their record, so the
+   login is always made with that email. They then see My RAMS for jobs they're on. */
+let PPL_PW=null;
+async function pplLoginFill(){
+  const box=el('pplLoginBox'); if(!box) return;
+  try{ await poEnsurePerms(); }catch(e){}
+  if(!jobCan('users.manage')){ box.remove(); return; }
+  const w=pplRec(); if(!w) return;
+  const head='<h4 style="margin:0 0 6px">Platform login</h4>';
+  if(!w.engineer_id){ box.innerHTML=head+'<div class="muted" style="font-size:12.5px">Logins are for engineers on Mercury’s own list. Supplier-provided engineers aren’t set up for their own login.</div>'; return; }
+  const out=await xoInvoke('staff-admin',{action:'engStatus',engineerId:w.engineer_id});
+  if(!el('pplLoginBox')) return;
+  if(!out.ok){ box.innerHTML=head+`<div style="color:var(--red);font-size:12.5px">${esc(out.message||'Could not check the login.')}</div>`; return; }
+  const pw=PPL_PW&&PPL_PW.eng===w.engineer_id?`<div class="box" style="background:var(--green-soft);border-radius:10px;padding:10px 12px;margin:8px 0;font-size:13px">
+      <b>Give these login details to ${esc(w.full_name)}</b> — the password is only shown this once:
+      <div style="font-family:monospace;margin-top:4px;line-height:1.7">Platform: ${esc(location.origin+location.pathname)}<br>Email: ${esc(PPL_PW.email)}<br>Temporary password: <b>${esc(PPL_PW.password)}</b></div>
+      <button class="btn-ghost" style="margin-top:6px;padding:4px 10px" onclick="pplCopyLogin()">Copy details</button></div>`:'';
+  let body;
+  if(!out.email) body='<div class="muted" style="font-size:12.5px">Add their email in Details above and click <b>Save details</b>, then you can create a login.</div>';
+  else if(!out.login) body=`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;font-size:12.5px">No login yet. It will use <b>${esc(out.email)}</b>.</div><button class="btn" style="width:auto" onclick="pplLoginCreate()">Create login</button></div>`;
+  else if(out.login.role!=='engineer') body=`<div style="font-size:12.5px;color:var(--amber)">${esc(out.email)} is already used by another login (${out.login.role==='admin'?'a staff user':esc(out.login.role)}). Give this engineer their own email to make an engineer login.</div>`;
+  else body=`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;font-size:12.5px">${out.login.active?'<span class="chip green">Active</span>':'<span class="chip grey">Access removed</span>'} ${esc(out.email)} · last signed in ${out.login.last_sign_in?xoWhen(out.login.last_sign_in):'never'}</div>
+      <button class="btn-ghost" style="padding:4px 9px" onclick="pplLoginPassword('${out.login.id}')">Reset password</button>
+      ${out.login.active?`<button class="btn-ghost" style="padding:4px 9px;color:var(--red)" onclick="pplLoginAccess('${out.login.id}',false)">Remove access</button>`:`<button class="btn-ghost" style="padding:4px 9px" onclick="pplLoginAccess('${out.login.id}',true)">Restore access</button>`}</div>
+      <div class="muted" style="font-size:12px;margin-top:6px">They see <b>My RAMS</b> for jobs whose team they’re on. If you change their email above, their login stops matching — make a new login with the new email.</div>`;
+  box.innerHTML=head+pw+body+'<div class="savemsg" id="pplLoginMsg"></div>';
+}
+async function pplLoginCreate(){
+  const w=pplRec(); if(!w||!confirm(`Create a platform login for ${w.full_name}?`)) return;
+  const pw=stNewPassword();
+  const out=await xoInvoke('staff-admin',{action:'engCreate',engineerId:w.engineer_id,password:pw});
+  if(!out.ok) return clSay('pplLoginMsg',out.message||'Not created.','err');
+  const s=pplSrc(w)||{}; PPL_PW={eng:w.engineer_id,email:String(s.email||'').trim().toLowerCase(),password:pw};
+  await pplLoginFill(); clSay('pplLoginMsg','✓ '+out.message,'ok');
+}
+async function pplLoginPassword(id){
+  const w=pplRec(); if(!w||!confirm(`Set a new temporary password for ${w.full_name}? Their current password stops working straight away.`)) return;
+  const pw=stNewPassword();
+  const out=await xoInvoke('staff-admin',{action:'password',id,password:pw});
+  if(!out.ok) return clSay('pplLoginMsg',out.message||'Not changed.','err');
+  const s=pplSrc(w)||{}; PPL_PW={eng:w.engineer_id,email:String(s.email||'').trim().toLowerCase(),password:pw};
+  pplLoginFill();
+}
+async function pplLoginAccess(id,on){
+  const w=pplRec(); if(!w) return;
+  if(!confirm(on?`Let ${w.full_name} log in again?`:`Remove ${w.full_name}’s login access? Their records are kept, and you can restore access later.`)) return;
+  const out=await xoInvoke('staff-admin',{action:on?'enable':'disable',id});
+  if(!out.ok) return clSay('pplLoginMsg',out.message||'Not changed.','err');
+  pplLoginFill();
+}
+function pplCopyLogin(){
+  if(!PPL_PW) return;
+  const t=`Mercury platform: ${location.origin+location.pathname}\nEmail: ${PPL_PW.email}\nTemporary password: ${PPL_PW.password}\n(Please change it under Settings → My password after logging in.)`;
+  try{ navigator.clipboard.writeText(t).then(()=>alert('Copied.'),()=>prompt('Copy these details:',t)); }catch(e){ prompt('Copy these details:',t); }
 }
 async function pplSaveDetails(){
   const w=pplRec(), s=pplSrc(w); const v=k=>el(k).value.trim();
