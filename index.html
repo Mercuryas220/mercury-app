@@ -8005,14 +8005,16 @@ async function xoSetupSave(partyType,partyId,onlyEntity){
 /* ===================================================================
    SETTINGS
    • My password — every staff member can change their own password.
-   • Staff users — Directors add staff logins, set each person's role,
+   • Staff users — Directors and System Admin (permission users.manage) add staff logins, set each person's role,
      reset passwords and remove access. Uses the "staff-admin" back-room
      function, because creating logins needs Supabase's admin key.
    =================================================================== */
 let ST=null, ST_ERR=null, ST_LOADING=false, ST_PW=null, ST_MSG=null;
 TITLES.settings='Settings';
-const stIsDirector=()=>PROFILE&&PROFILE.role==='admin'&&PROFILE.staff_role==='director';
-const stRole=c=>c?c.charAt(0).toUpperCase()+c.slice(1):'—';
+const stIsDirector=()=>PROFILE&&PROFILE.role==='admin'&&jobCan('users.manage');
+/* role names come from the staff_roles table; these are only a fallback */
+const ST_ROLE_NAMES={director:'Directors',sysadmin:'System Admin',commercial:'Leadership Team',accounts:'Accounts',operations:'Supervisors',readonly:'View only'};
+const stRole=c=>{ const r=ST&&(ST.roles||[]).find(x=>x.code===c); return r?r.name:(ST_ROLE_NAMES[c]||(c?c.charAt(0).toUpperCase()+c.slice(1):'—')); };
 function stNewPassword(){
   const a='ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789', r=new Uint32Array(12); crypto.getRandomValues(r);
   return [...r].map(x=>a[x%a.length]).join('');
@@ -8027,6 +8029,7 @@ async function stLoad(){
 function stReload(){ ST=null; ST_ERR=null; go('settings'); }
 function pageSettings(){
   if(PROFILE.role!=='admin') return emptyState('🔒','Mercury staff only','Only visible to the Mercury team.');
+  if(MYPERMS===null){ poEnsurePerms().then(()=>{ if(CURRENT==='settings') go('settings'); }).catch(()=>{}); }
   const mine=`<div class="card" style="padding:12px 14px;margin-bottom:14px">
       <div style="font-weight:700;margin-bottom:4px">My password</div>
       <div class="muted" style="font-size:12.5px;margin-bottom:8px">Signed in as <b>${esc(PROFILE.email||'')}</b>${PROFILE.staff_role?' · '+esc(stRole(PROFILE.staff_role)):''}. Change your password here — for example after being given a temporary one.</div>
@@ -8055,10 +8058,10 @@ function pageSettings(){
         <div class="muted" style="font-size:12px;margin-top:6px">Ask them to change it under Settings → My password after logging in.</div></div>`:'';
     const note=ST_MSG?`<div class="box" style="background:${ST_MSG.ok?'var(--green-soft)':'var(--red-soft,rgba(239,68,68,.12))'};border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:13px">${esc(ST_MSG.text)}</div>`:'';
     staff=`${pw}${note}<div class="card" style="padding:8px 10px;overflow-x:auto"><table class="tbl"><thead><tr><th>Name</th><th>Role</th><th>Last signed in</th><th>Status</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="5" class="muted" style="padding:12px">No staff users yet.</td></tr>'}</tbody></table></div>
-      <div class="muted" style="font-size:12px;margin-top:8px">What each role can do is set by its permissions (${roles.map(r=>esc(stRole(r.code))+' '+r.permissions).join(' · ')}). Client and supplier logins are managed on the client’s or supplier’s own page.</div>`;
+      <div class="muted" style="font-size:12px;margin-top:8px">Roles: ${roles.map(r=>`<b>${esc(r.name)}</b>${r.description?' — '+esc(r.description):''}`).join(' · ')}. Client and supplier logins are managed on the client’s or supplier’s own page.</div>`;
   }
   return `<div class="sechead"><h3>⚙ Settings</h3><span class="line"></span></div>${mine}
-    <div class="sechead"><h3>👥 Staff users</h3><span class="sub">Directors only</span><span class="line"></span>${ST?`<button class="btn" style="width:auto" onclick="stAddForm()">＋ Add staff user</button>`:''}<button class="btn-ghost" onclick="stReload()">Refresh</button></div>${staff}`;
+    <div class="sechead"><h3>👥 Staff users</h3><span class="sub">Directors and System Admin</span><span class="line"></span>${ST?`<button class="btn" style="width:auto" onclick="stAddForm()">＋ Add staff user</button>`:''}<button class="btn-ghost" onclick="stReload()">Refresh</button></div>${staff}`;
 }
 async function stMyPassword(){
   const a=el('mp_1').value, b=el('mp_2').value, say=(t,ok)=>{ const m=el('mpMsg'); if(m){ m.textContent=t; m.style.color=ok?'var(--green)':'var(--red)'; } };
