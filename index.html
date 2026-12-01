@@ -5644,6 +5644,7 @@ function renderQuoteModal(){
   if(!isNew && jobCan('history.view')) b.push(`<button class="btn-ghost" onclick="qHistory()">History</button>`);
   if(!isNew && q.quote_ref && jobCan('quotes.create') && jobCan('margins.view')) b.push(`<button class="btn-ghost" onclick="qCopyForm()" title="Make a new quote from this one, to change as you need">Copy</button>`);
   if(!isNew && !lead && q.status!=='pending' && q.quote_ref) b.push(`<button class="btn-ghost" onclick="qDownloadPdf()">PDF</button>`);
+  if(!isNew && q.quote_ref && ['issued','accepted'].includes(q.status) && !q.archived_at && canQ) b.push(`<button class="btn-ghost" style="color:var(--cyan)" onclick="qMailForm()">✉ Email to client</button>`);
   if(!isNew && q.status==='pending' && QEDIT.lines.length) b.push(`<button class="btn-ghost" onclick="qPreviewPdf()">Preview PDF</button>`);
   if(!isNew && !q.job_id && !q.archived_at && canQ){
     if(q.quote_ref && (['issued','rejected','expired'].includes(q.status) || (q.status==='accepted' && jobCan('quotes.approve')))) b.push(`<button class="btn-ghost" onclick="qRevise()">Revise</button>`);
@@ -8254,6 +8255,130 @@ function repPrint(){
   w.document.close(); w.focus(); setTimeout(()=>w.print(),300);
 }
 
+/* ---------- Email a quote to the client ----------
+   Opens a ready-to-send email built from the "Quote email" template (Settings),
+   which can be changed before sending. The issued PDF is attached; replies go to
+   whoever sends it. Sent by the "send-quote" back-room helper, which also records it
+   on the quote and in the client's activity. */
+let QMAIL=null;
+function qMailFill(text, ctx){
+  return String(text||'').replace(/\{(\w+)\}/g,(m,k)=>ctx[k]!=null&&ctx[k]!==''?ctx[k]:m);
+}
+function qMailCtx(q, contact){
+  const ent=JOBREG_ENTITIES.find(e=>e.code===q.entity_code)||{};
+  const name=contact&&contact.name?String(contact.name).trim():'';
+  return {contact_name:name||'Sir or Madam', contact_first_name:name?name.split(/\s+/)[0]:'Sir or Madam',
+    client_name:jobClientName(q.client_id), quote_ref:qRevFile(q,q.revision).replace(/-Rev/,' Rev '), quote_title:q.title||'',
+    quote_total:jobMoney(q.total_sell,q.currency), valid_until:q.valid_until?jobDate(q.valid_until):'the date shown on the quotation',
+    sender_name:PROFILE.full_name||PROFILE.email||'', sender_email:PROFILE.email||'', company_name:ent.legal_name||'Mercury Automated Solutions'};
+}
+async function qMailForm(){
+  const q=QEDIT&&QEDIT.q; if(!q) return;
+  const [t,c,cs,sent]=await Promise.all([
+    sb.from('email_templates').select('*').eq('key','quote').maybeSingle(),
+    sb.from('crm_contacts').select('*').eq('client_id',q.client_id).is('archived_at',null).order('name'),
+    sb.from('crm_contact_sites').select('contact_id,site_id'),
+    sb.from('quote_emails').select('*').eq('quote_id',q.id).order('sent_at',{ascending:false})]);
+  if(t.error&&/email_templates/.test(t.error.message||'')) return alert('Quote emails aren’t set up yet — run 12-quote-emails.sql in Supabase first.');
+  const tpl=t.data||{subject:'Quotation {quote_ref} – {quote_title}',body:'Dear {contact_first_name},\n\nPlease find attached our quotation {quote_ref} for {quote_title}.\n\nKind regards,\n\n{sender_name}\n{company_name}'};
+  const siteOf=new Map(); (cs.data||[]).forEach(l=>{ if(!siteOf.has(l.contact_id)) siteOf.set(l.contact_id,new Set()); siteOf.get(l.contact_id).add(l.site_id); });
+  const contacts=(c.data||[]).filter(x=>x.email).map(x=>({...x,forSite:!q.site_id||x.head_office||(siteOf.get(x.id)||new Set()).has(q.site_id)}))
+    .sort((a,b)=>(b.quote_contact&&b.forSite)-(a.quote_contact&&a.forSite)||(b.forSite-a.forSite)||String(a.name).localeCompare(String(b.name)));
+  const ticked=contacts.filter(x=>x.quote_contact&&x.forSite).map(x=>x.id);
+  // versions that can be sent: the latest, and every earlier version that was issued
+  let vers=QEDIT.versions&&QEDIT.versions.length?QEDIT.versions:[];
+  if(!vers.length){ const v=await sb.from('quote_versions').select('revision,saved_at,snapshot').eq('quote_id',q.id).order('revision'); vers=v.data||[]; }
+  const older=vers.filter(v=>v.revision<q.revision&&v.snapshot&&v.snapshot.quote&&v.snapshot.quote.issued_at)
+    .map(v=>({rev:v.revision,q:{...q,...v.snapshot.quote,id:q.id,revision:v.revision},lines:v.snapshot.lines||[]})).sort((a,b)=>b.rev-a.rev);
+  QMAIL={q,tpl,contacts,sent:sent.data||[],key:crypto.randomUUID(),rev:q.revision,versions:[{rev:q.revision,q,lines:null}].concat(older)};
+  const first=contacts.find(x=>ticked.includes(x.id));
+  const ctx=qMailCtx(q,first), file=qRevFile(q)+'.pdf';
+  const lastTo=QMAIL.sent[0];
+  billModal('qMail',`✉ Email ${esc(qRevFile(q).replace(/-Rev/,' Rev '))} to the client`,
+    `${QMAIL.sent.length?`<div class="note" style="margin-bottom:10px;font-size:12.5px">Already sent ${QMAIL.sent.length} time${QMAIL.sent.length===1?'':'s'} — last on ${xoWhen(lastTo.sent_at)} to ${esc((lastTo.to_emails||[]).join(', '))} (${esc(qRevLabel(lastTo.revision||q.revision))}).</div>`:''}
+     ${QMAIL.versions.length>1?`<div class="fld"><label>Version to send</label><select id="qm_rev" onchange="qMailRev(this.value)">${QMAIL.versions.map(v=>`<option value="${v.rev}">${esc(qRevLabel(v.rev))}${v.rev===q.revision?' — latest':''} · ${jobMoney(v.q.total_sell,v.q.currency)}${v.q.issued_at?' · issued '+jobDate(String(v.q.issued_at).slice(0,10)):''}</option>`).join('')}</select>
+       <div id="qm_revnote" class="muted" style="font-size:12px;margin-top:3px"></div></div>`:''}
+     <div class="fld"><label>Send to</label>
+       ${contacts.length?`<div style="max-height:150px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px">${contacts.map(x=>`<label style="display:flex;gap:8px;align-items:center;font-size:13px;padding:2px 0"><input type="checkbox" class="qm_to" value="${x.id}" style="width:auto" ${ticked.includes(x.id)?'checked':''}> <span><b>${esc(x.name)}</b> <span class="muted">${esc(x.email)}${x.role?' · '+esc(x.role):''}${x.quote_contact?' · quotes contact':''}${x.forSite?'':' · other site'}</span></span></label>`).join('')}</div>`
+         :`<div class="muted" style="font-size:12.5px">No contacts with an email address for ${esc(jobClientName(q.client_id))} yet — type the address below (or add contacts on the client’s page).</div>`}
+       <input id="qm_other" placeholder="Other email addresses (separate with commas)" style="margin-top:6px"></div>
+     <div class="fld"><label>CC</label><input id="qm_cc" placeholder="Optional"></div>
+     <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:-2px 0 8px"><input type="checkbox" id="qm_me" style="width:auto" checked> Send me a copy (${esc(PROFILE.email||'')})</label>
+     <div class="fld"><label>Subject</label><input id="qm_subj" value="${esc(qMailFill(tpl.subject,ctx))}"></div>
+     <div class="fld"><label>Message <button class="btn-ghost" style="padding:1px 8px;font-size:11.5px;margin-left:6px" onclick="qMailReset()" title="Fill in again from the template, for the first ticked contact">Start again from the template</button></label>
+       <textarea id="qm_body" rows="12" style="font-family:inherit;line-height:1.45">${esc(qMailFill(tpl.body,ctx))}</textarea></div>
+     <div style="display:flex;gap:8px;align-items:center;font-size:12.5px"><span class="chip" id="qm_file">📎 ${esc(file)}</span><button class="btn-ghost" style="padding:2px 8px;font-size:12px" onclick="qMailViewPdf()">View PDF</button>
+       <span class="muted">Replies go to you. The email is saved on this quote and in the client’s activity.</span></div>`,
+    `<button class="btn-ghost" onclick="el('qMail').remove()">Cancel</button><button class="btn" id="qmGo" onclick="qMailSend()">Send</button>`);
+}
+/* the version picked in "Version to send" */
+function qMailVer(){ return (QMAIL.versions||[]).find(v=>v.rev===QMAIL.rev)||{rev:QMAIL.q.revision,q:QMAIL.q,lines:null}; }
+function qMailRev(r){
+  QMAIL.rev=Number(r); const v=qMailVer(), latest=v.rev===QMAIL.q.revision;
+  el('qm_file').textContent='📎 '+qRevFile(v.q,v.rev)+'.pdf';
+  el('qm_revnote').innerHTML=latest?'':`<span style="color:var(--amber)">This is an earlier version — the latest is ${esc(qRevLabel(QMAIL.q.revision))}.</span>`;
+  qMailReset();
+}
+function qMailViewPdf(){
+  const v=qMailVer();
+  if(v.rev===QMAIL.q.revision) return qDownloadPdf();
+  if(v.q.pdf_path) return qDownloadPdf(v.q.pdf_path);
+  if(!window.jspdf) return alert('PDF tool still loading — try again in a moment.');
+  qShowPdf(qPdfDoc(v.q, v.lines||[]), qRevFile(v.q,v.rev)+'.pdf', window.open('about:blank','_blank'));
+}
+function qMailReset(){
+  if(!QMAIL) return;
+  const ids=[...document.querySelectorAll('.qm_to:checked')].map(x=>x.value);
+  const ctx=qMailCtx(qMailVer().q, QMAIL.contacts.find(x=>ids.includes(x.id)));
+  el('qm_subj').value=qMailFill(QMAIL.tpl.subject,ctx); el('qm_body').value=qMailFill(QMAIL.tpl.body,ctx);
+}
+async function qMailSend(){
+  const M=QMAIL; if(!M) return;
+  const ids=[...document.querySelectorAll('.qm_to:checked')].map(x=>x.value);
+  const to=M.contacts.filter(x=>ids.includes(x.id)).map(x=>x.email).concat(el('qm_other').value.split(/[,;\s]+/).filter(Boolean));
+  const cc=el('qm_cc').value.split(/[,;\s]+/).filter(Boolean).concat(el('qm_me').checked&&PROFILE.email?[PROFILE.email]:[]);
+  const subject=el('qm_subj').value.trim(), body=el('qm_body').value.trim();
+  if(!to.length) return billSay('qMail','Tick a contact or type an email address to send to.');
+  if(/\{\w+\}/.test(subject+body)&&!confirm('The email still has a {placeholder} in it. Send anyway?')) return;
+  const b=el('qmGo'); if(b){ b.disabled=true; b.textContent='Sending…'; }
+  const v=qMailVer(), latest=v.rev===M.q.revision;
+  if(!latest&&!confirm(`You're sending ${qRevLabel(v.rev)}, not the latest version (${qRevLabel(M.q.revision)}). Send it?`)){ if(b){ b.disabled=false; b.textContent='Send'; } return; }
+  let pdfBase64=null;
+  if(!v.q.pdf_path&&window.jspdf){ try{ pdfBase64=qPdfDoc(v.q, latest?await qLinesForPdf(M.q.id):(v.lines||[])).output('datauristring'); }catch(e){} }
+  const out=await xoInvoke('send-quote',{quoteId:M.q.id,revision:v.rev,to,cc,subject,body,filename:qRevFile(v.q,v.rev)+'.pdf',pdfBase64,contactId:ids[0]||null,sendKey:M.key+'-'+v.rev});
+  if(!out.ok){ if(b){ b.disabled=false; b.textContent='Send'; } return billSay('qMail',out.message||'Not sent.'); }
+  el('qMail').remove(); QMAIL=null;
+  alert('✓ '+out.message);
+}
+
+/* ---------- Settings: the default quote email ---------- */
+let ETPL=null;
+async function etplLoad(){
+  const r=await sb.from('email_templates').select('*').eq('key','quote').maybeSingle();
+  ETPL=r.error?{err:r.error.message}:(r.data||{key:'quote',name:'Quote email',subject:'',body:''});
+  if(CURRENT==='settings') go('settings');
+}
+function etplHtml(){
+  if(!jobCan('users.manage')) return '';
+  if(!ETPL){ etplLoad(); return ''; }
+  if(ETPL.err) return `<div class="card" style="padding:12px 14px;margin-top:14px"><b>Quote email template</b><div class="muted" style="font-size:12.5px">Not set up yet — run 12-quote-emails.sql in Supabase.</div></div>`;
+  const ph=['contact_first_name','contact_name','client_name','quote_ref','quote_title','quote_total','valid_until','sender_name','sender_email','company_name'];
+  return `<div class="sechead" style="margin-top:18px"><h3>✉ Quote email template</h3><span class="sub">Directors and System Admin</span><span class="line"></span></div>
+    <div class="card" style="padding:12px 14px">
+      <div class="muted" style="font-size:12.5px;margin-bottom:8px">This is what “Email to client” fills in on a quote. It can still be changed before each send. Words in {curly brackets} are filled in automatically:
+        ${ph.map(p=>`<code style="font-size:11.5px">{${p}}</code>`).join(' ')}</div>
+      <div class="fld"><label>Subject</label><input id="et_subj" value="${esc(ETPL.subject||'')}"></div>
+      <div class="fld"><label>Message</label><textarea id="et_body" rows="12" style="font-family:inherit;line-height:1.45">${esc(ETPL.body||'')}</textarea></div>
+      <div style="display:flex;gap:8px;align-items:center"><button class="btn" style="width:auto" onclick="etplSave()">Save template</button><span class="savemsg" id="etMsg"></span></div></div>`;
+}
+async function etplSave(){
+  const row={key:'quote',name:'Quote email',subject:el('et_subj').value.trim(),body:el('et_body').value.trim(),updated_at:new Date().toISOString(),updated_by:PROFILE.id};
+  if(!row.subject||!row.body) return clSay('etMsg','Enter a subject and a message.','err');
+  const r=await sb.from('email_templates').upsert(row).select();
+  if(r.error||!r.data||!r.data.length) return clSay('etMsg','Not saved: '+(r.error?r.error.message:'no permission'),'err');
+  ETPL=r.data[0]; clSay('etMsg','✓ Saved — new quote emails will use it.','ok');
+}
+
 /* ===================================================================
    SETTINGS
    • My password — every staff member can change their own password.
@@ -8313,7 +8438,7 @@ function pageSettings(){
       <div class="muted" style="font-size:12px;margin-top:8px">Roles: ${roles.map(r=>`<b>${esc(r.name)}</b>${r.description?' — '+esc(r.description):''}`).join(' · ')}. Client and supplier logins are managed on the client’s or supplier’s own page.</div>`;
   }
   return `<div class="sechead"><h3>⚙ Settings</h3><span class="line"></span></div>${mine}
-    <div class="sechead"><h3>👥 Staff users</h3><span class="sub">Directors and System Admin</span><span class="line"></span>${ST?`<button class="btn" style="width:auto" onclick="stAddForm()">＋ Add staff user</button>`:''}<button class="btn-ghost" onclick="stReload()">Refresh</button></div>${staff}`;
+    <div class="sechead"><h3>👥 Staff users</h3><span class="sub">Directors and System Admin</span><span class="line"></span>${ST?`<button class="btn" style="width:auto" onclick="stAddForm()">＋ Add staff user</button>`:''}<button class="btn-ghost" onclick="stReload()">Refresh</button></div>${staff}${etplHtml()}`;
 }
 async function stMyPassword(){
   const a=el('mp_1').value, b=el('mp_2').value, say=(t,ok)=>{ const m=el('mpMsg'); if(m){ m.textContent=t; m.style.color=ok?'var(--green)':'var(--red)'; } };
