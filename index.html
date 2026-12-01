@@ -10910,19 +10910,19 @@ async function supNewSave(){
 function openSupplierRecord(id, tab){ SREC={id, tab:tab||'details'}; if(!SUPX){ supxLoad(); } go('suprec'); }
 function supRec(){ return (SUPPLIERS||[]).find(s=>s.id===SREC.id); }
 function supAfterChange(sid){ if(CURRENT==='suprec'){ closeForm(); go('suprec'); } else { closeForm(); openSupManage(sid); } }
-function supTab(t){ SREC.tab=t; go('suprec'); }
+function supTab(t){ SREC.tab=t; if(t==='invoices') SUPINV.rows=null; go('suprec'); }
 function pageSupRec(){
   if(PROFILE.role!=='admin') return emptyState('🔒','Mercury staff only','');
   if(!SUPX){ supxLoad(); return emptyState('⏳','Loading…',''); }
   const s=supRec(); if(!s) return emptyState('🚚','Supplier not found',`<button class="btn-ghost" onclick="go('suppliers')">Back</button>`);
   const lab=supIsLabour(s), agency=s.supplier_type==='labour_agency';
-  const tabs=[['details','Details'],['docs','Documents & compliance'],['pos','POs & spend']]
+  const tabs=[['details','Details'],['docs','Documents & compliance'],['pos','POs & spend']].concat(jobCan('po.view')?[['invoices','Invoices']]:[])
     .concat(lab?[['engineers','Engineers']]:[]).concat(agency?[['bookings','Bookings'],['rates','Rates'],['timesheets','Timesheets']]:[])
     .concat([['ratings','Ratings'],['logins','Portal logins']]);
   if(!tabs.some(t=>t[0]===SREC.tab)) SREC.tab='details';
   const c=supComp(s);
   let pane='';
-  try{ pane={details:supDetailsHtml, docs:supDocsHtml, pos:supPosHtml, engineers:supEngHtml, bookings:supBookHtml, rates:supRatesHtml, timesheets:supTsHtml, ratings:supRatingsHtml, logins:supLoginsHtml}[SREC.tab](s,c); }catch(e){ pane=`<div class="card">Could not draw this tab: ${esc(e.message)}</div>`; }
+  try{ pane={details:supDetailsHtml, docs:supDocsHtml, pos:supPosHtml, invoices:supInvHtml, engineers:supEngHtml, bookings:supBookHtml, rates:supRatesHtml, timesheets:supTsHtml, ratings:supRatingsHtml, logins:supLoginsHtml}[SREC.tab](s,c); }catch(e){ pane=`<div class="card">Could not draw this tab: ${esc(e.message)}</div>`; }
   return `<div class="sechead"><button class="btn-ghost" style="padding:4px 10px" onclick="go('suppliers')">← Suppliers</button><h3 style="margin-left:6px">${esc(s.name)}</h3>
       <span class="sub">${esc(supTypeName(s.supplier_type))} · ${statusChip(s.archived_at?'Archived':s.status)} · ${supRagChip(c.rag)}</span><span class="line"></span>
       ${s.archived_at?'':`<button class="edit-btn" onclick="enterSupplierPreview('${s.id}')">👁 View as supplier</button>`}
@@ -11010,6 +11010,42 @@ function supPosHtml(s){
       ${plant?`<td style="font-size:12px">${p.on_hire_date?'On '+jobDate(p.on_hire_date):''}${p.off_hire_date?'<div>Off '+jobDate(p.off_hire_date)+'</div>':''}${p.off_hire_requested_for?`<div style="color:var(--amber)">Off-hire asked for ${jobDate(p.off_hire_requested_for)}</div>`:''}</td>`:''}
       <td style="white-space:nowrap">${plant&&['open','part_invoiced'].includes(p.status)&&jobCan('po.create')?`<button class="edit-btn" onclick="supOffHire('${p.id}')">Request off-hire</button> `:''}<button class="edit-btn" onclick="openPO('${p.id}')">Open</button></td></tr>`).join('')||`<tr><td colspan="${plant?9:8}" class="muted">No POs yet.</td></tr>`}</tbody></table>
     ${Object.keys(byYear).length?`<div class="muted" style="font-size:12px;margin-top:6px">Invoiced: ${Object.keys(byYear).sort().map(y=>`${y} ${jobMoney(byYear[y],s.default_currency||'GBP')}`).join(' · ')}</div>`:''}</div>`;
+}
+/* Invoices: every invoice and credit note from this supplier, newest first */
+let SUPINV={sid:null,rows:null,err:null,year:'all',status:'all'};
+async function supInvLoad(sid){
+  SUPINV={...SUPINV,sid,rows:null,err:null,...(SUPINV.sid!==sid?{year:'all',status:'all'}:{})};
+  try{ SUPINV.rows=await jobFetchAll(()=>sb.from('supplier_invoices').select('*').eq('supplier_id',sid).order('invoice_date',{ascending:false})); }
+  catch(e){ SUPINV.rows=[]; SUPINV.err=e.message||String(e); }
+  if(CURRENT==='suprec'&&SREC.tab==='invoices') go('suprec');
+}
+function supInvHtml(s){
+  if(SUPINV.sid!==s.id||SUPINV.rows===null){ if(SUPINV.sid!==s.id||!SUPINV.loading){ SUPINV.loading=true; supInvLoad(s.id).finally(()=>SUPINV.loading=false); } return `<div class="card muted" style="padding:18px">Loading invoices…</div>`; }
+  if(SUPINV.err) return `<div class="card" style="color:var(--red)">Could not load invoices: ${esc(SUPINV.err)}</div>`;
+  const poById=Object.fromEntries((SUPX.pos||[]).map(p=>[p.id,p]));
+  const jr=id=>{ const j=(JOBREG||[]).find(x=>x.id===id); return j?j.job_ref:''; };
+  const cur=i=>(poById[i.po_id]||{}).currency||s.default_currency||'GBP';
+  const years=[...new Set(SUPINV.rows.map(i=>String(i.invoice_date||'').slice(0,4)).filter(Boolean))].sort().reverse();
+  const rows=SUPINV.rows.filter(i=>(SUPINV.year==='all'||String(i.invoice_date||'').startsWith(SUPINV.year))
+    &&(SUPINV.status==='all'||(SUPINV.status==='void'?i.status==='void':i.status!=='void'&&(i.payment_status||'unpaid')===SUPINV.status)));
+  const live=rows.filter(i=>i.status!=='void').map(i=>({...i,_cur:cur(i)}));
+  const net=sumByCur(live,i=>Number(i.net_amount||0),'_cur'), unpaid=sumByCur(live.filter(i=>(i.payment_status||'unpaid')!=='paid'),i=>Number(i.net_amount||0)+Number(i.vat_amount||0),'_cur');
+  const sel=(id,v,opts)=>`<select style="width:auto" onchange="SUPINV.${id}=this.value;go('suprec')">${opts.map(([k,l])=>`<option value="${k}" ${k===v?'selected':''}>${l}</option>`).join('')}</select>`;
+  return `<div class="grid kpis" style="margin-bottom:12px">${kpi('','📑','Invoices',live.length,'')}
+      <div class="card kpi"><div class="spark">💷</div><div class="lbl">Invoiced (net)</div><div class="val" style="font-size:18px">${net}</div></div>
+      <div class="card kpi"><div class="spark">⏳</div><div class="lbl">Not yet paid (incl. VAT)</div><div class="val" style="font-size:18px">${unpaid}</div></div></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+      ${sel('year',SUPINV.year,[['all','All years']].concat(years.map(y=>[y,y])))}
+      ${sel('status',SUPINV.status,[['all','Any status'],['unpaid','Unpaid'],['part_paid','Part paid'],['paid','Paid'],['void','Void']])}
+      <span class="muted" style="font-size:12px">${rows.length} shown · paid status is kept up to date from Xero</span></div>
+    <div class="card" style="overflow-x:auto"><table class="tbl"><thead><tr><th>Invoice</th><th>Date</th><th>PO</th><th>Job</th><th style="text-align:right">Net</th><th style="text-align:right">VAT</th><th style="text-align:right">Total</th><th>Status</th><th>Xero</th><th></th></tr></thead><tbody>
+    ${rows.map(i=>{ const po=poById[i.po_id]||{}, c=cur(i), credit=Number(i.net_amount)<0;
+      return `<tr${i.status==='void'?' style="opacity:.55;text-decoration:line-through"':''}><td><b>${esc(i.invoice_no||'')}</b>${credit?' <span class="chip violet">Credit note</span>':''}${i.note?`<div class="muted" style="font-size:11px">${esc(i.note)}</div>`:''}</td>
+        <td style="white-space:nowrap">${i.invoice_date?jobDate(i.invoice_date):''}</td><td>${esc(po.po_ref||'')}</td><td>${esc(jr(i.job_id||po.job_id))}</td>
+        <td style="text-align:right">${jobMoney(i.net_amount,c)}</td><td style="text-align:right">${i.vat_amount!=null?jobMoney(i.vat_amount,c):'—'}</td><td style="text-align:right"><b>${jobMoney(Number(i.net_amount||0)+Number(i.vat_amount||0),c)}</b></td>
+        <td>${i.status==='void'?`<span class="chip grey">Void</span><div class="muted" style="font-size:11px">${esc(i.void_reason||'')}</div>`:siPayChip(i)}</td>
+        <td style="font-size:12px">${i.xero_bill_id?'✓ In Xero':'<span class="muted">—</span>'}</td>
+        <td>${i.po_id?`<button class="edit-btn" onclick="openPO('${i.po_id}')">Open PO</button>`:''}</td></tr>`; }).join('')||`<tr><td colspan="10" class="muted">No invoices${SUPINV.year!=='all'||SUPINV.status!=='all'?' match these filters':' from this supplier yet'}.</td></tr>`}</tbody></table></div>`;
 }
 async function supOffHire(po){
   const d=prompt('Off-hire date (YYYY-MM-DD):', ymd(new Date())); if(!d) return;
