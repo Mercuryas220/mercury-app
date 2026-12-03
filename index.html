@@ -691,6 +691,7 @@ async function pqqRemoveFile(path){
 
 /* ================= THE CLIENT'S FORM (no login) ================= */
 let OBF=null;
+const OB_BTYPES=['Limited company','Sole trader','Partnership','LLP','PLC','Public sector / charity','Overseas company','Other'];
 async function renderObPublic(token){
   document.title='New client details · Mercury';
   el('root').innerHTML=`<div class="center"><div class="authcard"><div class="authlogo logo-mark"><img class="logomark" src="${MLOGO}" alt="Mercury"></div><p class="sub">Loading your form…</p></div></div>`;
@@ -710,14 +711,18 @@ function obDraw(){
     ${status?`<div class="card" style="margin-bottom:14px;border-left:3px solid var(--green)">${status}</div>`:''}
     ${OBF.note&&OBF.editable?`<div class="card" style="margin-bottom:14px;border-left:3px solid var(--amber)"><b>Changes needed:</b><div style="white-space:pre-wrap;margin-top:4px">${esc(OBF.note)}</div></div>`:''}
     ${ro?'':`<div class="muted" style="margin-bottom:12px;font-size:13px">Please check or fill in your details so we can set you up correctly. You can save and come back with the same link (it works until ${jobDate(OBF.linkExpires)}). Fields marked <span class="req">*</span> are needed.</div>`}
-    ${sec(1,'Company details',`<div class="frow">${inp('ob_cn','Company name',c.name,{req:1})}${inp('ob_rn','Registered company name (if different)',c.registered_name)}</div>
-      <div class="frow">${inp('ob_co','Company registration number',c.company_no)}${inp('ob_vat','VAT number',c.vat_no)}</div>
-      ${inp('ob_addr','Registered address',c.address,{req:1,area:3})}`)}
+    ${OBF.entityName?`<div class="card" style="margin-bottom:14px;font-size:13px">You’ll be working with <b>${esc(OBF.entityName)}</b>.</div>`:''}
+    ${sec(1,'Company details',`<div class="frow">${inp('ob_rn','Registered name',c.registered_name||c.name,{req:1})}${inp('ob_tn','Trading name (if different)',c.trading_name)}</div>
+      <div class="frow"><div class="fld"><label>Type of business <span class="req">*</span></label><select id="ob_bt" ${dis}><option value="">— choose —</option>${OB_BTYPES.map(t=>`<option ${c.business_type===t?'selected':''}>${esc(t)}</option>`).join('')}</select></div>
+        ${inp('ob_co','Company registration number (Ltd, LLP, PLC)',c.company_no)}</div>
+      ${inp('ob_vat','VAT number (if registered)',c.vat_no)}
+      ${inp('ob_addr','Registered address',c.address,{req:1,area:3})}
+      ${inp('ob_taddr','Trading address (if different to the registered address)',c.trading_address,{area:3})}`)}
     ${sec(2,'Contacts',`<div style="font-weight:600;font-size:13px;margin-bottom:4px">Main contact</div>
       <div class="frow">${inp('ob_mn','Name',m.name,{req:1})}${inp('ob_mr','Job title / role',m.role)}</div>
       <div class="frow">${inp('ob_me','Email',m.email,{req:1,type:'email'})}${inp('ob_mp','Telephone',m.phone,{req:1,type:'tel'})}</div>
-      <div style="font-weight:600;font-size:13px;margin:8px 0 4px">Accounts / invoices</div>
-      <div class="frow">${inp('ob_an','Accounts contact name',a.name)}${inp('ob_ae','Email for invoices',a.email,{req:1,type:'email'})}</div>
+      <div style="font-weight:600;font-size:13px;margin:8px 0 4px">Accounts department</div>
+      <div class="frow">${inp('ob_an','Accounts department / contact name',a.name)}${inp('ob_ae','Accounts email (for invoices)',a.email,{req:1,type:'email'})}</div>
       ${inp('ob_ap','Accounts telephone',a.phone,{type:'tel'})}`)}
     ${sec(3,'Billing address',`<label style="display:flex;gap:8px;font-weight:400;font-size:13.5px;margin-bottom:8px"><input type="checkbox" id="ob_same" ${bl.same?'checked':''} ${dis} style="width:auto" onchange="el('ob_billwrap').style.display=this.checked?'none':''">Same as the registered address</label>
       <div id="ob_billwrap" style="${bl.same?'display:none':''}">${inp('ob_bill','Billing address (where invoices should be addressed)',bl.address,{area:3})}</div>`)}
@@ -726,7 +731,7 @@ function obDraw(){
 }
 function obCollect(){
   const v=id=>{ const e=el(id); return e?String(e.value||'').trim():''; };
-  return {company:{name:v('ob_cn'),registered_name:v('ob_rn'),company_no:v('ob_co'),vat_no:v('ob_vat'),address:v('ob_addr')},
+  return {company:{registered_name:v('ob_rn'),trading_name:v('ob_tn'),business_type:v('ob_bt'),company_no:v('ob_co'),vat_no:v('ob_vat'),address:v('ob_addr'),trading_address:v('ob_taddr')},
     main:{name:v('ob_mn'),role:v('ob_mr'),email:v('ob_me'),phone:v('ob_mp')},accounts:{name:v('ob_an'),email:v('ob_ae'),phone:v('ob_ap')},
     billing:{same:!!(el('ob_same')||{}).checked,address:v('ob_bill')}};
 }
@@ -766,6 +771,7 @@ function obSendForm(kind, partyId, pid){
   wrap.innerHTML=`<div class="modal" style="max-width:600px"><div class="modal-h"><h3>${row?'Send the link again':isNew?(kind==='client'?'Invite a new client':'Invite a new subcontractor'):'Send '+cfg.what} ${party?'· '+esc(party.name):''}</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
     <div class="modal-b">
       ${isNew&&!row?`<div class="fld"><label>Their company or name (for your reference)</label><input id="obs_name" placeholder="e.g. Sparks Electrical Ltd"></div>
+        ${kind==='client'?`<div class="fld"><label>Which Mercury company will they work with?</label><select id="obs_ent">${clEntityOptions('UK')}</select></div>`:''}
         <div class="note" style="margin-bottom:8px">When they submit, their ${kind==='client'?'client':'supplier'} profile is created from the form and shows <b>Pending approval</b> until someone approves it.</div>`:''}
       <div class="fld"><label>Send to</label><input id="obs_to" type="email" value="${esc((row&&row.sent_to)||obPartyEmail(kind,party))}" placeholder="name@company.com"></div>
       <div class="fld"><label>Subject</label><input id="obs_sub" value="${esc(cfg.subject)}"></div>
@@ -787,6 +793,7 @@ async function obSend(kind, partyId, pid, email){
   if(!p){
     if(partyId) await sb.from(cfg.table).update({status:'cancelled'}).eq(cfg.fk,partyId).in('status',['sent','returned']);   // a new form replaces any still open
     const row={sent_by:PROFILE.id, sent_to:to||null}; if(partyId) row[cfg.fk]=partyId; else row.invite_name=val('obs_name')||null;
+    if(kind==='client'&&!partyId&&val('obs_ent')) row.entity_code=val('obs_ent');
     const r=await sb.from(cfg.table).insert(row).select().single();
     if(r.error){ off(false); return msg('Not created: '+r.error.message,'err'); }
     p=r.data;
@@ -976,7 +983,7 @@ function obClientHtml(){
   const row=(l,v)=>`<tr><td class="muted" style="width:42%">${l}</td><td style="white-space:pre-wrap">${v?esc(v):'<span class="muted">—</span>'}</td></tr>`;
   return `${c.pending_approval?obDupeNote('client',c):''}<div class="card" style="margin-bottom:12px"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h4 style="margin:0;flex:1">Client details form ${pqqChip(p.status)} ${c.pending_approval?'<span class="chip amber">New client – pending approval</span>':''}</h4>${['approved','cancelled'].includes(p.status)?sendBtn:''}</div>${intro}
       <div style="margin-top:8px">${obHeadHtml('client',c,p,canAct)}</div></div>
-    ${Object.keys(d).length?`<div class="row2"><div class="card"><h4 style="margin:0 0 8px">Company</h4><table class="tbl"><tbody>${row('Company name',co.name)}${row('Registered name',co.registered_name)}${row('Company number',co.company_no)}${row('VAT number',co.vat_no)}${row('Registered address',co.address)}${row('Billing address',bl.same?'Same as registered address':bl.address)}</tbody></table></div>
+    ${Object.keys(d).length?`<div class="row2"><div class="card"><h4 style="margin:0 0 8px">Company</h4><table class="tbl"><tbody>${row('Registered name',co.registered_name||co.name)}${row('Trading name',co.trading_name)}${row('Type of business',co.business_type)}${row('Company number',co.company_no)}${row('VAT number',co.vat_no)}${row('Registered address',co.address)}${row('Trading address',co.trading_address)}${row('Billing address',bl.same?'Same as registered address':bl.address)}${row('Mercury company',p.entity_code||(CREC&&CREC.d&&CREC.d.acc&&CREC.d.acc.entity_code)||'')}</tbody></table></div>
       <div class="card"><h4 style="margin:0 0 8px">Contacts</h4><table class="tbl"><tbody>${row('Main contact',m.name)}${row('Role',m.role)}${row('Email',m.email)}${row('Telephone',m.phone)}${row('Accounts contact',a.name)}${row('Invoices email',a.email)}${row('Accounts telephone',a.phone)}</tbody></table></div></div>`
       :`<div class="card muted">No answers yet${['sent','returned'].includes(p.status)?' – they haven’t started or saved the form.':'.'}</div>`}`;
 }
@@ -9685,6 +9692,10 @@ function clDetailsHtml(){
       <div class="frow"><div class="fld"><label>Trading company</label><select id="ca_ent" ${dis}>${clEntityOptions(a.entity_code)}</select></div>
         <div class="fld"><label>Payment terms (days)</label><input type="number" min="0" max="365" id="ca_terms" ${dis} value="${a.payment_terms_days??''}" placeholder="Blank = standard terms"><div class="muted" style="font-size:11.5px;margin-top:3px">Used for the due date on invoices sent to Xero. Leave blank to use the standard terms (Send to Xero → Settings).</div></div></div>
       <div class="fld"><label>Quote &amp; invoice currency</label><select id="ca_cur" ${dis}>${clCurOptions(a.default_currency,a.entity_code)}</select><div class="muted" style="font-size:11.5px;margin-top:3px">New quotes for this client are priced in this currency, and their jobs and invoices follow. Quotes already issued don’t change.</div></div>
+      <div class="frow"><div class="fld"><label>Type of business</label><select id="ca_btype" ${dis}><option value="">—</option>${OB_BTYPES.concat(a.business_type&&!OB_BTYPES.includes(a.business_type)?[a.business_type]:[]).map(t=>`<option ${a.business_type===t?'selected':''}>${esc(t)}</option>`).join('')}</select></div>
+        <div class="fld"><label>Company registration number</label><input id="ca_cono" ${dis} value="${esc(a.company_no||'')}"></div></div>
+      <div class="frow"><div class="fld"><label>Registered address</label><textarea id="ca_regaddr" ${dis} rows="3">${esc(a.registered_address||'')}</textarea></div>
+        <div class="fld"><label>Trading address (if different)</label><textarea id="ca_tradaddr" ${dis} rows="3">${esc(a.trading_address||'')}</textarea></div></div>
       <div class="fld"><label>Billing address</label><textarea id="ca_bill" ${dis} rows="3">${esc(a.billing_address||'')}</textarea></div>
       <div class="frow"><div class="fld"><label>Accounts contact</label><input id="ca_acc" ${dis} value="${esc(a.accounts_contact||'')}"></div>
         <div class="fld"><label>Accounts email</label><input id="ca_accem" type="email" ${dis} value="${esc(a.accounts_email||'')}"></div></div>
@@ -9706,6 +9717,7 @@ async function clSaveDetails(){
     relationship_notes:v('ca_notes')||null, entity_code:v('ca_ent')||null, payment_terms_days:terms===''?null:Number(terms), billing_address:v('ca_bill')||null,
     accounts_contact:v('ca_acc')||null, accounts_email:v('ca_accem')||null, vat_number:v('ca_vat')||null, po_required:el('ca_po').checked};
   if(el('ca_cur')) patch.default_currency=v('ca_cur')||null;
+  if(el('ca_btype')){ patch.business_type=v('ca_btype')||null; patch.company_no=v('ca_cono')||null; patch.registered_address=v('ca_regaddr')||null; patch.trading_address=v('ca_tradaddr')||null; }
   const b=el('caSave'); b.disabled=true;
   let r=await sb.from('client_accounts').update(patch).eq('client_id',CREC.id).select();
   if(!r.error && !(r.data||[]).length) r=await sb.from('client_accounts').insert({client_id:CREC.id, ...patch}).select();
