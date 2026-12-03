@@ -6074,7 +6074,20 @@ function qLineRow(l,i,editable,showCost){
     <td style="text-align:right;white-space:nowrap" id="qls${i}">${money(ls)}</td>
     <td><button class="btn-ghost" style="padding:4px 8px;color:var(--red)" title="Remove line" onclick="qRemoveLine(${i})">✕</button></td></tr>`;
 }
-function qCur(){ const e=JOBREG_ENTITIES.find(x=>x.code===(QEDIT.q.entity_code||(el('qe_entity')||{}).value)); return e?e.base_currency:'GBP'; }
+/* client currency: Client → Details → "Quote & invoice currency" (blank = the company's own) */
+let CL_CUR=null;
+async function clCurLoad(){ try{ const r=await sb.from('client_accounts').select('client_id,default_currency'); CL_CUR={}; (r.data||[]).forEach(a=>{ if(a.default_currency) CL_CUR[a.client_id]=a.default_currency; }); }catch(e){ CL_CUR={}; } }
+function qEntCur(){ const e=JOBREG_ENTITIES.find(x=>x.code===(QEDIT.q.entity_code||(el('qe_entity')||{}).value)); return e?e.base_currency:'GBP'; }
+function qCur(){ const cid=(el('qe_client')||{}).value||QEDIT.q.client_id; return (CL_CUR&&cid&&CL_CUR[cid])||qEntCur(); }
+function qCurNote(){
+  const box=el('qe_curnote'); if(!box) return;
+  if(CL_CUR===null){ clCurLoad().then(qCurNote); return; }
+  const q=QEDIT.q, cid=(el('qe_client')||{}).value;
+  const draft=!q.id||['lead','pending'].includes(q.status);
+  if(!draft){ box.innerHTML=''; return; }
+  const c=cid&&CL_CUR[cid];
+  box.innerHTML=cid?`Currency: <b>${esc(c||qEntCur())}</b> ${c?'(set on this client’s profile)':'(the company’s own)'}${q.id&&q.currency&&q.currency!==(c||qEntCur())?` · changes from ${esc(q.currency)} when you save`:''}${c&&c!==qEntCur()?' · enter costs in '+esc(c)+' too':''}`:'';
+}
 
 function qSummaryHtml(){
   const showCost=jobCan('margins.view'); const cur=QEDIT.q.currency||qCur();
@@ -6137,7 +6150,7 @@ function renderQuoteModal(){
         <div class="fld"><label>Trading company <span class="req">*</span></label>${isNew
           ? `<select id="qe_entity" onchange="qEntityChanged()"><option value="">— choose —</option>${JOBREG_ENTITIES.filter(e=>e.active).map(e=>`<option value="${e.code}" ${e.code===q.entity_code?'selected':''}>${esc(e.code+' — '+e.legal_name)}</option>`).join('')}</select>`
           : `<input value="${esc(q.entity_code+' — '+(ent?ent.legal_name:''))} · ${esc(cur)}" disabled>`}</div>
-        <div class="fld"><label>Client <span class="req">*</span></label><select id="qe_client" ${dis} onchange="qClientChanged()"><option value="">— choose —</option>${(CLIENTS||[]).filter(c=>!c.archived_at||c.id===q.client_id).map(c=>`<option value="${c.id}" ${c.id===q.client_id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
+        <div class="fld"><label>Client <span class="req">*</span></label><select id="qe_client" ${dis} onchange="qClientChanged()"><option value="">— choose —</option>${(CLIENTS||[]).filter(c=>!c.archived_at||c.id===q.client_id).map(c=>`<option value="${c.id}" ${c.id===q.client_id?'selected':''}>${esc(c.name)}</option>`).join('')}</select><div id="qe_curnote" class="muted" style="font-size:11.5px;margin-top:3px"></div>${(setTimeout(qCurNote,0),'')}</div>
       </div>
       <div class="frow">
         <div class="fld"><label>Quote title <span class="req">*</span></label><input id="qe_title" ${dis} value="${esc(q.title||'')}" placeholder="e.g. Conveyor install, line 3"></div>
@@ -6176,7 +6189,7 @@ function renderQuoteModal(){
   document.body.appendChild(wrap);
 }
 
-function qEntityChanged(){ /* currency follows the company; shown after creation */ }
+function qEntityChanged(){ qCurNote(); }
 function qLineInput(inp,redraw){
   const i=+inp.dataset.i, f=inp.dataset.f, l=QEDIT.lines[i]; l[f]=inp.value;
   if(f==='line_type'){ const t=LINE_TYPES.find(x=>x[0]===inp.value); if(t && COSTCODES.some(c=>c.code===t[2])) l.cost_code=t[2]; }
@@ -9546,6 +9559,7 @@ function pageClients(){
     <div class="card" id="clTable">${clTableHtml()}</div>
     <div class="note" style="margin-top:12px">A client doesn’t need a portal login. A login only lets someone at the client sign in to see their pages.</div>`;
 }
+function clCurOptions(sel,ent){ const e=JOBREG_ENTITIES.find(x=>x.code===ent); return `<option value="">Company’s own${e?' ('+esc(e.base_currency)+')':''}</option>`+['GBP','EUR','USD'].map(c=>`<option value="${c}" ${c===sel?'selected':''}>${c} — ${({GBP:'pounds',EUR:'euros',USD:'US dollars'})[c]}</option>`).join(''); }
 function clEntityOptions(sel){ return JOBREG_ENTITIES.filter(e=>e.active||e.code===sel).map(e=>`<option value="${e.code}" ${e.code===sel?'selected':''}>${esc(e.code+' — '+e.legal_name)}</option>`).join(''); }
 function clNewForm(){
   const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
@@ -9555,6 +9569,7 @@ function clNewForm(){
       <div class="frow">
         <div class="fld"><label>Status</label><select id="cn_status"><option value="prospect">Prospect — quoting, not yet worked for</option><option value="active">Active</option></select></div>
         <div class="fld"><label>Trading company</label><select id="cn_ent">${clEntityOptions('UK')}</select></div></div>
+      <div class="fld"><label>Quote &amp; invoice currency</label><select id="cn_cur">${clCurOptions('', 'UK')}</select></div>
       <div class="note">You can add the commercial details, sites and contacts on the client’s page next.</div>
       ${xoSetupHtml()}
     </div>
@@ -9571,7 +9586,7 @@ async function clNewSave(){
   if((CLIENTS||[]).some(c=>c.slug===slug)) slug=slug+'-'+String(Date.now()).slice(-4);
   const r=await sb.from('clients').insert({name, slug, brand_color:'#38bdf8', is_active:true}).select().single();
   if(r.error){ b.disabled=false; return msg('Not saved: '+r.error.message,'err'); }
-  const u=await sb.from('client_accounts').update({client_status:val('cn_status'), entity_code:val('cn_ent')||'UK'}).eq('client_id',r.data.id);
+  const u=await sb.from('client_accounts').update({client_status:val('cn_status'), entity_code:val('cn_ent')||'UK', default_currency:val('cn_cur')||null}).eq('client_id',r.data.id);
   if(u.error){ b.disabled=false; return msg('Client added, but its status was not saved: '+u.error.message,'err'); }
   const xw=await xoSetupSave('client',r.data.id,val('cn_ent')||'UK'); if(xw) alert(xw);
   closeForm(); await refreshClients(); CLX=null; renderShell(); openClientRecord(r.data.id);
@@ -9669,6 +9684,7 @@ function clDetailsHtml(){
     <div class="card"><h4 style="margin:0 0 10px">Commercial details <span class="muted" style="font-weight:500;font-size:12px">· never shown to the client</span></h4>
       <div class="frow"><div class="fld"><label>Trading company</label><select id="ca_ent" ${dis}>${clEntityOptions(a.entity_code)}</select></div>
         <div class="fld"><label>Payment terms (days)</label><input type="number" min="0" max="365" id="ca_terms" ${dis} value="${a.payment_terms_days??''}" placeholder="Blank = standard terms"><div class="muted" style="font-size:11.5px;margin-top:3px">Used for the due date on invoices sent to Xero. Leave blank to use the standard terms (Send to Xero → Settings).</div></div></div>
+      <div class="fld"><label>Quote &amp; invoice currency</label><select id="ca_cur" ${dis}>${clCurOptions(a.default_currency,a.entity_code)}</select><div class="muted" style="font-size:11.5px;margin-top:3px">New quotes for this client are priced in this currency, and their jobs and invoices follow. Quotes already issued don’t change.</div></div>
       <div class="fld"><label>Billing address</label><textarea id="ca_bill" ${dis} rows="3">${esc(a.billing_address||'')}</textarea></div>
       <div class="frow"><div class="fld"><label>Accounts contact</label><input id="ca_acc" ${dis} value="${esc(a.accounts_contact||'')}"></div>
         <div class="fld"><label>Accounts email</label><input id="ca_accem" type="email" ${dis} value="${esc(a.accounts_email||'')}"></div></div>
@@ -9689,6 +9705,7 @@ async function clSaveDetails(){
   const patch={client_status:v('ca_status'), key_account:el('ca_key').checked, account_owner:v('ca_owner')||null, next_follow_up:v('ca_follow')||null,
     relationship_notes:v('ca_notes')||null, entity_code:v('ca_ent')||null, payment_terms_days:terms===''?null:Number(terms), billing_address:v('ca_bill')||null,
     accounts_contact:v('ca_acc')||null, accounts_email:v('ca_accem')||null, vat_number:v('ca_vat')||null, po_required:el('ca_po').checked};
+  if(el('ca_cur')) patch.default_currency=v('ca_cur')||null;
   const b=el('caSave'); b.disabled=true;
   let r=await sb.from('client_accounts').update(patch).eq('client_id',CREC.id).select();
   if(!r.error && !(r.data||[]).length) r=await sb.from('client_accounts').insert({client_id:CREC.id, ...patch}).select();
@@ -9696,7 +9713,7 @@ async function clSaveDetails(){
   b.disabled=false;
   if(r.error) return clSay('caMsg','Not saved: '+r.error.message,'err');
   CREC.d.acc=r.data; if(CLX) CLX.acc[CREC.id]=r.data;
-  clSay('caMsg','✓ Saved.','ok');
+  CL_CUR=null; clSay('caMsg','✓ Saved.','ok');
 }
 async function clArchive(){
   const c=clRec(); const reason=prompt(`Archive ${c.name}?\n\nIt drops out of the pickers and lists; all its history is kept. Give a reason:`);
@@ -9989,7 +10006,7 @@ function qSiteChanged(sel){
   if(sel.value==='__new'){ sel.value=''; el('qeNewSite').style.display=''; return; }
   el('qeNewSite').style.display='none'; qRefreshContacts();
 }
-function qClientChanged(){ el('qe_site').innerHTML=jobSiteOptions(val('qe_client'),'',true); const n=el('qeNewSite'); if(n) n.style.display='none'; qRefreshContacts(); }
+function qClientChanged(){ qCurNote(); el('qe_site').innerHTML=jobSiteOptions(val('qe_client'),'',true); const n=el('qeNewSite'); if(n) n.style.display='none'; qRefreshContacts(); }
 async function qAddSite(){
   const client=val('qe_client'); if(!client) return msg('Choose the client first.','err');
   const row=clSiteRow('qs'); if(!row.name) return msg('Give the new site a name.','err');
