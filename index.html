@@ -274,6 +274,31 @@ canvas{max-width:100%}
 .fld input,.fld select,.fld textarea{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line2);background:var(--bg2);color:var(--text);font-size:14px;font-family:inherit}
 .fld input:focus,.fld select:focus,.fld textarea:focus{outline:none;border-color:var(--cyan)}
 .fld textarea{min-height:72px;resize:vertical}
+/* onboarding forms (supplier PQQ, client details): softer, lighter boxes */
+.obform{font-size:14px}
+.obform .card{border-radius:14px;padding:18px 20px}
+.obform h3{font-size:16px;font-weight:650;letter-spacing:.1px}
+.obform .fld{margin-bottom:12px}
+.obform .fld label{font-size:12.5px;font-weight:500;color:var(--muted);margin-bottom:5px}
+.obform input:not([type=checkbox]):not([type=file]),.obform select,.obform textarea{
+  width:100%;box-sizing:border-box;padding:8px 11px;font-size:13.5px;font-family:inherit;line-height:1.35;
+  color:var(--text);background:color-mix(in srgb,var(--panel2) 70%,transparent);
+  border:1px solid color-mix(in srgb,var(--line2) 60%,transparent);border-radius:8px;
+  box-shadow:none;transition:border-color .15s,box-shadow .15s,background .15s}
+.obform input:not([type=checkbox]):not([type=file]):hover,.obform select:hover,.obform textarea:hover{border-color:var(--line2)}
+.obform input:not([type=checkbox]):not([type=file]):focus,.obform select:focus,.obform textarea:focus{
+  outline:none;border-color:color-mix(in srgb,var(--cyan) 70%,transparent);background:var(--panel);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--cyan) 14%,transparent)}
+.obform input::placeholder,.obform textarea::placeholder{color:var(--faint)}
+.obform input:disabled,.obform select:disabled,.obform textarea:disabled{opacity:.75;background:transparent;border-style:dashed}
+.obform textarea{min-height:60px;resize:vertical}
+.obform input[type=date]{color-scheme:dark}
+body.client .obform input[type=date],body.theme-light .obform input[type=date]{color-scheme:light}
+.obform input[type=checkbox]{accent-color:var(--cyan);width:16px;height:16px}
+.obform .tbl td{vertical-align:middle;padding:6px 8px}
+.obform .tbl input:not([type=checkbox]),.obform .tbl select{min-width:110px}
+.obform input[type=checkbox]{flex:0 0 auto;min-width:0}
+.obform .btn-ghost{border-radius:8px}
 .fld .req{color:var(--red)}
 .frow{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 @media(max-width:520px){.frow{grid-template-columns:1fr}}
@@ -613,7 +638,7 @@ function pqqDraw(){
   const status = PQ.status==='submitted'?'<b>Thank you – this form has been submitted.</b> Mercury will review it and be in touch. Contact us if anything needs changing.'
     : PQ.status==='approved'?'<b>This form has been approved.</b> Thank you.'
     : PQ.expired?'<b>This link has expired.</b> Please ask Mercury for a new one.' : '';
-  el('root').innerHTML=`<div style="max-width:880px;margin:0 auto;padding:18px 14px 60px">
+  el('root').innerHTML=`<div class="obform" style="max-width:880px;margin:0 auto;padding:18px 14px 60px">
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px"><img src="${MLOGO}" alt="Mercury" style="height:46px"><div><h2 style="margin:0">${esc(cfg.title)}</h2><div class="muted">${PQ.name?esc(PQ.name)+' · ':''}Mercury Automated Solutions</div></div></div>
     ${status?`<div class="card" style="margin-bottom:14px;border-left:3px solid var(--green)">${status}</div>`:''}
     ${PQ.note&&PQ.editable?`<div class="card" style="margin-bottom:14px;border-left:3px solid var(--amber)"><b>Changes needed:</b><div style="white-space:pre-wrap;margin-top:4px">${esc(PQ.note)}</div></div>`:''}
@@ -749,7 +774,7 @@ function obDraw(){
   const sec=(n,title,body,sub)=>`<div class="card" style="margin-bottom:14px"><h3 style="margin:0 0 4px">${n}. ${title}</h3>${sub?`<div class="muted" style="font-size:12.5px;margin-bottom:10px">${sub}</div>`:''}${body}</div>`;
   const status=OBF.status==='submitted'?'<b>Thank you – your details have been sent to Mercury.</b> We’ll be in touch if we need anything else.'
     : OBF.status==='approved'?'<b>Your details have been received and approved.</b> Thank you.' : OBF.expired?'<b>This link has expired.</b> Please ask Mercury for a new one.':'';
-  el('root').innerHTML=`<div style="max-width:780px;margin:0 auto;padding:18px 14px 60px">
+  el('root').innerHTML=`<div class="obform" style="max-width:780px;margin:0 auto;padding:18px 14px 60px">
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px"><img src="${MLOGO}" alt="Mercury" style="height:46px"><div><h2 style="margin:0">Client details form</h2><div class="muted">${OBF.name?esc(OBF.name)+' · ':''}Mercury Automated Solutions</div></div></div>
     ${status?`<div class="card" style="margin-bottom:14px;border-left:3px solid var(--green)">${status}</div>`:''}
     ${OBF.note&&OBF.editable?`<div class="card" style="margin-bottom:14px;border-left:3px solid var(--amber)"><b>Changes needed:</b><div style="white-space:pre-wrap;margin-top:4px">${esc(OBF.note)}</div></div>`:''}
