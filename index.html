@@ -8064,9 +8064,13 @@ async function repLoad(){
 }
 function repJob(id){ return (REP&&REP._jobs||{})[id]||{}; }
 function repSupName(id){ const s=(SUPPLIERS||[]).find(x=>x.id===id); return s?s.name:'—'; }
+/* the TEST client (used for trying things out) never counts in reports */
+const REP_TEST_NAMES=['test','a and s engineering test'];
+function repIsTest(clientId){ const c=(CLIENTS||[]).find(x=>x.id===clientId); return !!c&&REP_TEST_NAMES.includes(String(c.name||'').trim().toLowerCase()); }
 /* does a row pass the company / client / owner / supplier filters? */
 function repKeep({entity,client,owner,supplier}){
   const f=REP_F;
+  if(client&&repIsTest(client)) return false;
   if(f.entity!=='all' && entity!==f.entity) return false;
   if(f.clients.length && !f.clients.includes(client)) return false;
   if(f.owners.length && !f.owners.includes(owner)) return false;
@@ -8194,7 +8198,7 @@ function pageReportsC(){
   const usesSupplier=['pos','spend','sup_inv','pnl_month'].includes(f.type);
   const usesOwner=true;
   const owners=[...new Set(REP.jobs.map(j=>j.job_manager).concat(REP.quotes.map(q=>q.project_owner)).filter(Boolean))].map(id=>[id,qOwnerName(id)]).sort((x,y)=>x[1].localeCompare(y[1]));
-  const clients=(CLIENTS||[]).filter(c=>!c.archived_at||f.clients.includes(c.id)).map(c=>[c.id,c.name]).sort((x,y)=>x[1].localeCompare(y[1]));
+  const clients=(CLIENTS||[]).filter(c=>(!c.archived_at||f.clients.includes(c.id))&&!repIsTest(c.id)).map(c=>[c.id,c.name]).sort((x,y)=>x[1].localeCompare(y[1]));
   const sups=(SUPPLIERS||[]).map(s=>[s.id,s.name]).sort((x,y)=>x[1].localeCompare(y[1]));
   const picker=(key,label,list)=>{ const chosen=f[key];
     return `<div class="fld" style="min-width:200px;flex:1"><label>${label}</label>
@@ -8224,7 +8228,7 @@ function pageReportsC(){
         <button class="btn" style="width:auto" onclick="repCsv()">⬇ Download (CSV / Excel)</button>
         <button class="btn-ghost" onclick="repPrint()">🖨 Print / save as PDF</button>
         ${f.clients.length||f.owners.length||f.suppliers.length||f.entity!=='all'||f.status!=='all'?`<button class="btn-ghost" onclick="REP_F={...REP_F,entity:'all',clients:[],owners:[],suppliers:[],status:'all'};go('creports')">Clear filters</button>`:''}
-        <span class="muted" style="font-size:12px">${esc(rep.note||'')}</span></div></div>
+        <span class="muted" style="font-size:12px">${esc(rep.note||'')} The TEST client is never included.</span></div></div>
     ${table}`;
 }
 function repTitle(){ const t=(REP_TYPES.find(x=>x[0]===REP_F.type)||[])[1]||'Report', [a,b]=repRange(); return `${t}${a||b?` — ${a?jobDate(a):'start'} to ${b?jobDate(b):'today'}`:' — all time'}`; }
