@@ -554,11 +554,13 @@ async function pqqCall(body){
 }
 
 /* ---------- status for warnings (suppliers list, supplier header, PO form) + invites waiting ---------- */
-let PQQ_INV=[];
+let PQQ_INV=[], PQQ_RENEW={};
+/* approved PQQ coming up for renewal: null = fine */
+function pqqRenewState(sid){ const d=PQQ_RENEW[sid]; if(!d) return null; const t=ymd(new Date()), soon=ymd(new Date(Date.now()+30*86400000)); return d<t?{c:'red',t:'PQQ renewal overdue',d}:d<=soon?{c:'amber',t:'PQQ renewal due',d}:null; }
 async function pqqStatusLoad(){
-  try{ const r=await sb.from('supplier_pqq').select('id,supplier_id,supplier_type,status,created_at,token,invite_name,sent_to,sent_at,link_expires').neq('status','cancelled').order('created_at',{ascending:false});
+  try{ const r=await sb.from('supplier_pqq').select('id,supplier_id,supplier_type,status,created_at,token,invite_name,sent_to,sent_at,link_expires,renew_by').neq('status','cancelled').order('created_at',{ascending:false});
     if(r.error){ PQQ_ST={}; PQQ_INV=[]; return; }
-    const m={}; (r.data||[]).filter(x=>x.supplier_id).forEach(x=>{ if(!m[x.supplier_id]) m[x.supplier_id]=x.status; if(x.status==='approved') m[x.supplier_id]='approved'; }); PQQ_ST=m;
+    const m={}, rn={}; (r.data||[]).filter(x=>x.supplier_id).forEach(x=>{ if(!m[x.supplier_id]) m[x.supplier_id]=x.status; if(x.status==='approved'){ m[x.supplier_id]='approved'; if(!(x.supplier_id in rn)) rn[x.supplier_id]=x.renew_by||null; } }); PQQ_ST=m; PQQ_RENEW=rn;
     PQQ_INV=(r.data||[]).filter(x=>!x.supplier_id && ['sent','returned'].includes(x.status));
   }catch(e){ PQQ_ST={}; PQQ_INV=[]; }
 }
@@ -566,6 +568,8 @@ function pqqWarnChip(s){
   if(s&&s.pending_approval) return '<span class="chip amber" title="Created from a PQQ – waiting for someone to approve it">Pending approval</span>';
   if(!PQQ_NEEDS(s)||!PQQ_ST) return '';
   const st=PQQ_ST[s.id];
+  const rs=st==='approved'?pqqRenewState(s.id):null;
+  if(rs) return `<span class="chip ${rs.c}" title="Renewal date ${jobDate(rs.d)}">${rs.t}</span>`;
   return st==='approved'?'<span class="chip green">PQQ ✓</span>':`<span class="chip amber" title="Supplier PQQ not approved yet">PQQ ${st==='submitted'?'to review':st?'outstanding':'not sent'}</span>`;
 }
 function poPqqNote(){
@@ -573,6 +577,8 @@ function poPqqNote(){
   const sid=(el('pe_sup')||{}).value, s=(typeof SUPPLIERS_ALL!=='undefined'?SUPPLIERS_ALL:SUPPLIERS||[]).find(x=>x.id===sid);
   if(!s||!PQQ_NEEDS(s)){ box.innerHTML=''; return; }
   if(PQQ_ST===null){ box.innerHTML=''; pqqStatusLoad().then(poPqqNote); return; }
+  const rs=PQQ_ST[s.id]==='approved'?pqqRenewState(s.id):null;
+  if(rs){ box.innerHTML=`<div style="margin-top:6px;padding:7px 10px;border-radius:6px;background:rgba(245,158,11,.12);border-left:3px solid var(--amber);font-size:12.5px">⚠ <b>${esc(s.name)}</b>: ${esc(rs.t.toLowerCase())} (${jobDate(rs.d)}). You can still raise the PO.</div>`; return; }
   box.innerHTML=PQQ_ST[s.id]==='approved'?'':`<div style="margin-top:6px;padding:7px 10px;border-radius:6px;background:rgba(245,158,11,.12);border-left:3px solid var(--amber);font-size:12.5px">⚠ <b>${esc(s.name)}</b> hasn't got an approved PQQ yet (${esc((PQQ_STATE[PQQ_ST[s.id]]||['not sent'])[0].toLowerCase())}). You can still raise the PO.</div>`;
 }
 
@@ -589,6 +595,13 @@ function pqqDraw(){
   const d=PQ.data, c=d.company||{}, t=d.trade||{}, cards=d.cards||{}, dec=d.declaration||{}, sup=d.supply||{}, acc=d.accreditations||{}, cfg=PQ.cfg;
   const ins=cfg.ins.map(ty=>(d.insurance||[]).find(i=>i&&i.type===ty)||{type:ty});
   let n=0;
+  /* a ticked list where each line has its own expiry date and attachment */
+  const accItems=(acc.items||(acc.ticked||[]).map(x=>({name:x})));
+  const cardItems=(cards.items||(cards.ticked||[]).map(x=>({name:x})));
+  const expRows=(pre,opts,items,kindPre,reqExp)=>`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th></th><th>Expiry date${reqExp?' <span class="req">*</span>':' (if it has one)'}</th><th>Copy</th></tr></thead><tbody>${opts.map((o,k)=>{ const it=items.find(x=>x&&x.name===o)||{}; const on=!!items.find(x=>x&&x.name===o);
+      return `<tr><td><label style="display:flex;gap:7px;align-items:flex-start;font-size:13.5px;font-weight:400"><input type="checkbox" id="${pre}_c${k}" ${on?'checked':''} ${dis} style="width:auto;margin-top:3px">${esc(o)}</label>${o==='Other'?`<input id="${pre}_o${k}" value="${esc(it.other||'')}" placeholder="please specify" ${dis} style="margin-top:4px">`:''}</td>
+        <td><input type="date" id="${pre}_e${k}" value="${esc(it.expiry||'')}" ${dis}></td><td>${up(kindPre+o,'Attach')}</td></tr>`; }).join('')}</tbody></table></div>`;
+  const plantCerts=[0,1,2].map(k=>(sup.plant_certs||[])[k]||{});
   const refs=[0,1,2].map(k=>(d.references||[])[k]||{});
   const ro=!PQ.editable, dis=ro?'disabled':'';
   const inp=(id,label,v,o)=>{o=o||{}; return `<div class="fld"><label>${label}${o.req?' <span class="req">*</span>':''}</label>${o.area?`<textarea id="${id}" rows="${o.area}" ${dis}>${esc(v||'')}</textarea>`:`<input id="${id}" ${o.type?`type="${o.type}"`:''} value="${esc(v||'')}" ${o.ph?`placeholder="${esc(o.ph)}"`:''} ${o.max?`maxlength="${o.max}"`:''} ${dis}>`}</div>`; };
@@ -626,17 +639,19 @@ function pqqDraw(){
       ${cfg.supplyTicks?`<div style="font-weight:600;font-size:13px;margin:6px 0">Tick all that apply:</div>${tick('pq_sup',cfg.supplyTicks,sup.categories)}`:''}
       <div class="frow" style="margin-top:8px">${inp('pq_sarea','Areas / regions you cover',sup.areas)}${inp('pq_slead','Typical lead time / response time',sup.lead_time)}</div>
       ${cfg.operated?`<div class="fld"><label>Do you supply operators with your plant?</label><select id="pq_op" ${dis} style="width:auto"><option value="">—</option>${[['yes','Yes – operated hire'],['no','No – self-drive / non-operated only'],['both','Both']].map(o=>`<option value="${o[0]}" ${sup.operated===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select></div>`:''}
-      ${cfg.plantDocs?`<div style="font-weight:600;font-size:13px;margin-top:8px">Inspection and maintenance records (LOLER thorough examinations, PUWER, service records)</div>${up('plant','Attach certificates')}`:''}`)}
+      ${cfg.plantDocs?`<div style="font-weight:600;font-size:13px;margin-top:10px">Inspection certificates (LOLER thorough examinations, PUWER, servicing)</div>
+        <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Item / certificate</th><th>Expiry / next inspection</th><th>Copy</th></tr></thead><tbody>${plantCerts.map((c,k)=>`<tr><td><input id="pq_pc_d${k}" value="${esc(c.desc||'')}" placeholder="e.g. LOLER – 2 x MEWPs" ${dis}></td><td><input type="date" id="pq_pc_e${k}" value="${esc(c.expiry||'')}" ${dis}></td><td>${up('plantcert:'+k,'Attach')}</td></tr>`).join('')}</tbody></table></div>
+        <div style="font-size:13px;margin-top:6px">Other inspection / maintenance records:</div>${up('plant','Attach records')}`:''}`)}
     ${sec(4,'Insurance',`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Insurance type</th><th>Held?</th><th>Cover amount</th><th>Expiry date</th><th>Certificate / schedule</th></tr></thead><tbody>
       ${ins.map((i,k)=>`<tr><td><b>${esc(i.type)}</b>${i.type==='Public liability'?' <span class="req">*</span>':i.type==='Other'?`<input id="pq_io" value="${esc(i.other||'')}" placeholder="please specify" ${dis} style="margin-top:4px">`:' <span class="muted" style="font-size:11.5px">(if applicable)</span>'}</td>
         <td><select id="pq_ih${k}" ${dis} style="width:auto"><option value="">—</option>${['yes','no'].map(o=>`<option value="${o}" ${i.held===o?'selected':''}>${o==='yes'?'Yes':'No'}</option>`).join('')}</select></td>
         <td><input id="pq_ic${k}" value="${esc(i.cover||'')}" placeholder="e.g. £5m" ${dis} style="min-width:90px"></td><td><input id="pq_ie${k}" type="date" value="${esc(i.expiry||'')}" ${dis}></td>
         <td>${up('insurance:'+i.type,'Attach')}</td></tr>`).join('')}</tbody></table></div>`,'Confirm the insurance your company holds and attach the current certificates / policy schedules. Any minimum cover needed for particular work will be confirmed by Mercury.')}
-    ${cfg.cards?sec(5,cfg.cards,`${tick('pq_cards',PQQ_CARDS,cards.ticked)}
-      <div style="margin-top:8px">${inp('pq_cd','Card / certificate details (holder name and expiry date, where relevant)',cards.details,{area:3})}</div>
-      <div style="font-weight:600;font-size:13px">Copies of cards, certificates and qualifications</div>${up('cards','Attach cards / certificates')}
+    ${cfg.cards?sec(5,cfg.cards,`${expRows('pq_cc',PQQ_CARDS,cardItems,'card:',false)}
+      <div style="margin-top:8px">${inp('pq_cd','Card holder names / other details',cards.details,{area:3})}</div>
+      <div style="font-weight:600;font-size:13px">Other cards, certificates and qualifications</div>${up('cards','Attach')}
       ${cfg.skills?`<div style="font-weight:600;font-size:13px;margin-top:10px">Company or individual CV / capability statement (if available)</div>${up('cv','Attach CV / capability statement')}`:''}`,'Tick what you hold and attach copies of current cards, certificates and qualifications.'):''}
-    ${sec(0,'Accreditations',`${tick('pq_acc_t',PQQ_ACCRED,acc.ticked)}<div style="margin-top:8px">${inp('pq_acc_d','Certificate numbers / expiry dates, or other accreditations',acc.details,{area:2})}</div>${up('accreditations','Attach certificates')}`,'Tick any you hold and attach the certificates (none are compulsory).')}
+    ${sec(0,'Accreditations',`${expRows('pq_ac',PQQ_ACCRED,accItems,'accred:',true)}<div style="margin-top:8px">${inp('pq_acc_d','Certificate numbers / other notes',acc.details,{area:2})}</div>`,'Tick any you hold, with the expiry date, and attach the certificate. None are compulsory, but an expiry date is needed for each one you tick.')}
     ${cfg.refs?sec(6,'References and similar work completed',`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Project / job</th><th>Client / organisation</th><th>Work carried out</th><th>Contact / reference details</th></tr></thead><tbody>
       ${refs.map((r,k)=>`<tr>${['project','client','work','contact'].map(f=>`<td><input id="pq_r${k}_${f}" value="${esc(r[f]||'')}" ${dis}></td>`).join('')}</tr>`).join('')}</tbody></table></div>
       <div style="margin-top:8px;font-size:13px">Or attach a separate reference sheet:</div>${up('references','Attach references')}`,'At least two similar jobs completed, where possible.'):''}
@@ -658,10 +673,13 @@ function pqqCollect(){
   const cfg=PQ.cfg;
   if(cfg.cis){ d.company.utr=v('pq_utr'); d.company.cis=v('pq_cis'); }
   if(cfg.skills) d.trade={primary:v('pq_pt'),other:v('pq_ot'),skills:ticked('pq_sk'),skills_details:v('pq_sko')};
-  else d.supply={description:v('pq_sd'),categories:ticked('pq_sup'),areas:v('pq_sarea'),lead_time:v('pq_slead'),operated:v('pq_op')};
-  d.accreditations={ticked:ticked('pq_acc_t'),details:v('pq_acc_d')};
+  else d.supply={description:v('pq_sd'),categories:ticked('pq_sup'),areas:v('pq_sarea'),lead_time:v('pq_slead'),operated:v('pq_op'),
+    plant_certs:cfg.plantDocs?[0,1,2].map(k=>({desc:v('pq_pc_d'+k),expiry:v('pq_pc_e'+k)})).filter(c=>c.desc||c.expiry):undefined};
+  const rows=(pre,opts)=>opts.map((o,k)=>(el(pre+'_c'+k)||{}).checked?{name:o,expiry:v(pre+'_e'+k),...(o==='Other'?{other:v(pre+'_o'+k)}:{})}:null).filter(Boolean);
+  const accIt=rows('pq_ac',PQQ_ACCRED);
+  d.accreditations={items:accIt,ticked:accIt.map(x=>x.name),details:v('pq_acc_d')};
   d.insurance=cfg.ins.map((ty,k)=>({type:ty,held:v('pq_ih'+k),cover:v('pq_ic'+k),expiry:v('pq_ie'+k),...(ty==='Other'?{other:v('pq_io')}:{})}));
-  if(cfg.cards) d.cards={ticked:ticked('pq_cards'),details:v('pq_cd')};
+  if(cfg.cards){ const cIt=rows('pq_cc',PQQ_CARDS); d.cards={items:cIt,ticked:cIt.map(x=>x.name),details:v('pq_cd')}; }
   if(cfg.refs) d.references=[0,1,2].map(k=>({project:v(`pq_r${k}_project`),client:v(`pq_r${k}_client`),work:v(`pq_r${k}_work`),contact:v(`pq_r${k}_contact`)})).filter(r=>r.project||r.client||r.work||r.contact);
   d.other_docs=v('pq_od');
   d.declaration={name:v('pq_dn'),position:v('pq_dp'),agree_info:!!(el('pq_d1')||{}).checked,agree_terms:!!(el('pq_d2')||{}).checked};
@@ -678,6 +696,8 @@ async function pqqSave(submit, quiet){
     if(bank.account_number && bank.account_number.replace(/\D/g,'').length!==8) return pqqSay('The account number should be 8 digits.','err');
     if(!(bank.account_name&&bank.bank_name&&bank.sort_code&&bank.account_number)) return pqqSay('Please fill in all the bank boxes (name on account, bank, sort code and account number), or leave them all empty for now.','err');
   }
+  if(submit){ const noDate=((d.accreditations||{}).items||[]).filter(x=>!x.expiry).map(x=>x.name==='Other'&&x.other?x.other:x.name);
+    if(noDate.length) return pqqSay('Please add the expiry date for: '+noDate.join(', ')+'.','err'); }
   if(submit && !confirm('Submit the form to Mercury now? You won’t be able to change it after submitting.')) return;
   ['pqSave','pqSubmit'].forEach(id=>{ if(el(id)) el(id).disabled=true; });
   if(!quiet) pqqSay(submit?'Submitting…':'Saving…');
@@ -804,7 +824,7 @@ function obSendForm(kind, partyId, pid){
     <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn-ghost" id="obsCopy" onclick="obSend('${kind}','${partyId||''}','${pid||''}',false)">🔗 Copy link</button><button class="btn" id="obsGo" style="width:auto" onclick="obSend('${kind}','${partyId||''}','${pid||''}',true)">✉ Send email</button></div><div class="savemsg" id="saveMsg" style="padding-bottom:14px"></div></div>`;
   document.body.appendChild(wrap);
 }
-function pqqSendForm(sid,pid){ obSendForm('supplier',sid,pid); }
+function pqqSendForm(sid,pid){ /* kept for older buttons */ obSendForm('supplier',sid,pid); }
 function obRowById(kind,id){ const lists=kind==='client'?[(OBV&&OBV.rows)||[],OB_CL||[]]:[(PQQV&&PQQV.rows)||[],PQQ_INV||[]]; for(const l of lists){ const r=l.find(x=>x.id===id); if(r) return r; } return null; }
 async function obSend(kind, partyId, pid, email){
   const cfg=OB_CFG[kind], to=val('obs_to');
@@ -849,6 +869,8 @@ function obApproveForm(kind,pid){
   const chk=(id,txt)=>`<label style="display:flex;gap:8px;font-weight:400;margin-bottom:8px"><input type="checkbox" id="${id}" checked style="width:auto">${txt}</label>`;
   wrap.innerHTML=`<div class="modal" style="max-width:520px"><div class="modal-h"><h3>Approve ${esc(OB_CFG[kind].what)}</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
     <div class="modal-b">${kind==='supplier'?chk('oba_fill','Fill in any <b>blank</b> details on the supplier profile (address, company number, VAT, contact) from the PQQ')+chk('oba_ins','Add their insurance (with expiry dates and certificates) to <b>Documents &amp; compliance</b>')
+        +chk('oba_certs','Add their accreditations, cards and inspection certificates that have expiry dates to <b>Documents &amp; compliance</b>')
+        +`<div class="fld" style="margin-top:4px"><label>PQQ to be renewed</label><select id="oba_renew" style="width:auto"><option value="12" selected>in 12 months</option><option value="24">in 24 months</option><option value="36">in 36 months</option><option value="">no renewal needed</option></select></div>`
         : p.created_client?'<div class="note" style="margin-bottom:8px">This client’s profile was created from the form, so its details and contacts are already filled in.</div>'
         : chk('oba_fill','Fill in any <b>blank</b> details (billing address, accounts contact and email, VAT number) and add any new contacts from the form')}
       <div class="note" style="margin-bottom:8px">Approving removes the <b>Pending approval</b> tag. To link them to Xero, use <b>Link to Xero</b> on their Details tab afterwards.</div>
@@ -860,7 +882,7 @@ function pqqApproveForm(pid){ obApproveForm('supplier',pid); }
 async function obApprove(kind,pid){
   el('obaGo').disabled=true; msg('Approving…');
   const p=obRowById(kind,pid)||{};
-  const r=await pqqCall({action:'approve',kind,pqqId:pid,fillDetails:!!(el('oba_fill')||{}).checked,addInsurance:!!(el('oba_ins')||{}).checked,note:val('oba_note')});
+  const r=await pqqCall({action:'approve',kind,pqqId:pid,fillDetails:!!(el('oba_fill')||{}).checked,addInsurance:!!(el('oba_ins')||{}).checked,addCerts:!!(el('oba_certs')||{}).checked,renewMonths:val('oba_renew'),note:val('oba_note')});
   if(!r.ok){ el('obaGo').disabled=false; return msg(r.message,'err'); }
   closeForm(); alert(r.message);
   if(kind==='supplier'){ await loadSuppliers(); SUPX=null; PQQ_ST=null; await pqqStatusLoad(); await pqqLoad(PQQV.sid); go('suprec'); }
@@ -927,7 +949,10 @@ function supPqqHtml(s){
   const intro=`<div class="muted" style="font-size:12.5px;margin-top:4px">All suppliers must complete a PQQ before onboarding (the questions suit their type: ${esc(supTypeName(s.supplier_type).toLowerCase())}). Until it’s approved, a warning shows on this supplier and on their POs (POs are not blocked).</div>`;
   if(!p) return `<div class="card"><div style="display:flex;align-items:center;gap:10px"><h4 style="margin:0;flex:1">PQQ (onboarding form)</h4>${sendBtn}</div>${intro}
     <div style="margin-top:12px">${pqqChip(null)} Nothing sent yet. Sending it emails ${esc(s.contact_name||'the supplier')} a private link to fill it in and upload their documents – no login needed.</div></div>`;
-  const head=`${s.pending_approval?obDupeNote('supplier',s):''}<div class="card" style="margin-bottom:12px"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h4 style="margin:0;flex:1">PQQ (onboarding form) ${pqqChip(p.status)} ${s.pending_approval?'<span class="chip amber">New supplier – pending approval</span>':''}</h4>${['approved','cancelled'].includes(p.status)?sendBtn:''}</div>${intro}
+  const lastOk=rows.find(x=>x.status==='approved'), rn=lastOk&&lastOk.renew_by, rnSt=rn?(rn<ymd(new Date())?'red':rn<=ymd(new Date(Date.now()+30*86400000))?'amber':'green'):null;
+  const renewBtn=canAct&&!s.archived_at&&p.status==='approved'?`<button class="addbtn" onclick="obSendForm('supplier','${s.id}')">✉ Send renewal</button>`:'';
+  const head=`${s.pending_approval?obDupeNote('supplier',s):''}<div class="card" style="margin-bottom:12px"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h4 style="margin:0;flex:1">PQQ (onboarding form) ${pqqChip(p.status)} ${s.pending_approval?'<span class="chip amber">New supplier – pending approval</span>':''}</h4>${p.status==='approved'?renewBtn:p.status==='cancelled'?sendBtn:''}</div>${intro}
+    ${lastOk?`<div style="font-size:12.5px;margin-top:6px">Renewal: ${rn?`<span class="chip ${rnSt}">${rnSt==='red'?'overdue – ':rnSt==='amber'?'due ':''}${jobDate(rn)}</span>`:'<span class="muted">no renewal date</span>'}${p.status!=='approved'&&['sent','returned','submitted'].includes(p.status)?' · renewal PQQ in progress below':''}</div>`:''}
     <div style="margin-top:8px">${obHeadHtml('supplier',s,p,canAct)}</div></div>`;
   const hasAnswers=p.data&&Object.keys(p.data).length;
   const older=rows.filter(x=>x.id!==p.id);
@@ -945,17 +970,22 @@ function pqqAnswersHtml(p){
         <div class="muted" style="font-size:11.5px;margin-top:6px">Check these by phone with a known contact before paying for the first time.</div>`:'<span class="muted">Not given yet.</span>')
       :'<span class="muted">🔒 Only Directors, System Admin and Accounts can see bank details.</span>')}</div>
     <div class="row2">${d.supply?card('3. What they supply',`<table class="tbl"><tbody>${row('Description',d.supply.description)}${row('Areas covered',d.supply.areas)}${row('Lead / response time',d.supply.lead_time)}${d.supply.operated?row('Operators supplied',{yes:'Yes – operated hire',no:'No – non-operated only',both:'Both'}[d.supply.operated]):''}</tbody></table>
-      <div style="margin-top:8px">${(d.supply.categories||[]).map(x=>`<span class="chip grey" style="margin:2px">${esc(x)}</span>`).join('')}</div>${(p.files||[]).some(f=>f.kind==='plant')?`<div style="margin-top:8px;font-size:13px"><b>Inspection / maintenance records:</b><br>${fl('plant')}</div>`:''}`)
+      <div style="margin-top:8px">${(d.supply.categories||[]).map(x=>`<span class="chip grey" style="margin:2px">${esc(x)}</span>`).join('')}</div>${(d.supply.plant_certs||[]).length?`<div style="margin-top:8px;font-size:13px"><b>Inspection certificates:</b></div>${pqqExpTable(p,d.supply.plant_certs.map((c,k)=>({name:c.desc||'Certificate',expiry:c.expiry,_kind:'plantcert:'+k})),'')}`:''}${(p.files||[]).some(f=>f.kind==='plant')?`<div style="margin-top:8px;font-size:13px"><b>Inspection / maintenance records:</b><br>${fl('plant')}</div>`:''}`)
       :card('3. Trade and skills',`<table class="tbl"><tbody>${row('Primary trade',t.primary)}${row('Other trades',t.other)}${row('Other skills / details',t.skills_details)}</tbody></table>
       <div style="margin-top:8px">${(t.skills||[]).map(x=>`<span class="chip grey" style="margin:2px">${esc(x)}</span>`).join('')||'<span class="muted">No skills ticked.</span>'}</div>`)}
     ${card('4. Insurance',`<table class="tbl"><thead><tr><th>Type</th><th>Held</th><th>Cover</th><th>Expiry</th><th>Certificate</th></tr></thead><tbody>${(d.insurance||[]).map(i=>`<tr><td>${esc(i.type==='Other'&&i.other?i.other:i.type)}</td><td>${i.held==='yes'?'Yes':i.held==='no'?'No':'—'}</td><td>${esc(i.cover||'')}</td><td>${i.expiry?`<span class="chip ${cardStatus(i.expiry).c}">${jobDate(i.expiry)}</span>`:''}</td><td>${fl('insurance:'+i.type)}</td></tr>`).join('')}</tbody></table>`)}</div>
-    <div class="row2">${card('5. Competence and qualifications',`<div>${(cards.ticked||[]).map(x=>`<span class="chip grey" style="margin:2px">${esc(x)}</span>`).join('')||'<span class="muted">Nothing ticked.</span>'}</div>
+    <div class="row2">${card('5. Competence and qualifications',`${pqqExpTable(p,cards.items||(cards.ticked||[]).map(x=>({name:x})),'card:')||'<span class="muted">Nothing ticked.</span>'}
       ${cards.details?`<div style="white-space:pre-wrap;font-size:13px;margin-top:8px">${esc(cards.details)}</div>`:''}<div style="margin-top:8px;font-size:13px"><b>Cards / certificates:</b><br>${fl('cards')||'<span class="muted">none attached</span>'}</div><div style="margin-top:6px;font-size:13px"><b>CV / capability statement:</b><br>${fl('cv')||'<span class="muted">none attached</span>'}</div>`)}
     ${card('6. References',`${(d.references||[]).length?`<table class="tbl"><thead><tr><th>Project</th><th>Client</th><th>Work</th><th>Contact</th></tr></thead><tbody>${d.references.map(r=>`<tr><td>${esc(r.project||'')}</td><td>${esc(r.client||'')}</td><td>${esc(r.work||'')}</td><td>${esc(r.contact||'')}</td></tr>`).join('')}</tbody></table>`:'<span class="muted">None typed in.</span>'}
       <div style="margin-top:8px;font-size:13px"><b>Reference sheets:</b><br>${fl('references')||'<span class="muted">none attached</span>'}</div>`)}</div>
-    <div class="row2">${card('Accreditations',`<div>${((d.accreditations||{}).ticked||[]).map(x=>`<span class="chip grey" style="margin:2px">${esc(x)}</span>`).join('')||'<span class="muted">None ticked.</span>'}</div>${(d.accreditations||{}).details?`<div style="white-space:pre-wrap;font-size:13px;margin-top:8px">${esc(d.accreditations.details)}</div>`:''}<div style="margin-top:8px;font-size:13px">${fl('accreditations')||'<span class="muted">No certificates attached.</span>'}</div>`)}
+    <div class="row2">${card('Accreditations',`${pqqExpTable(p,(d.accreditations||{}).items||((d.accreditations||{}).ticked||[]).map(x=>({name:x})),'accred:')||'<span class="muted">None ticked.</span>'}${(d.accreditations||{}).details?`<div style="white-space:pre-wrap;font-size:13px;margin-top:8px">${esc(d.accreditations.details)}</div>`:''}<div style="margin-top:8px;font-size:13px">${fl('accreditations')||'<span class="muted">No certificates attached.</span>'}</div>`)}
     ${card('7. Other documents',`${d.other_docs?`<div style="white-space:pre-wrap;font-size:13px;margin-bottom:6px">${esc(d.other_docs)}</div>`:''}${fl('other')||'<span class="muted">None attached.</span>'}`)}
     </div><div class="row2">${card('8. Declaration',`<table class="tbl"><tbody>${row('Information accurate & will notify changes',dec.agree_info?'✓ Agreed':'')}${row('30-day payment terms',dec.agree_terms?'✓ Agreed':'')}${row('Name (signature)',dec.name)}${row('Position',dec.position)}${row('Date',dec.date?jobDate(dec.date):'')}</tbody></table>`)}</div>`;
+}
+function pqqExpTable(p,items,kindPre){
+  if(!items||!items.length) return '';
+  const fl=kind=>(p.files||[]).filter(f=>f.kind===kind).map(f=>`<a href="#" onclick="event.preventDefault();pqqOpenFile('${p.id}','${jss(f.path)}')">📄 ${esc(f.name)}</a>`).join('<br>');
+  return `<table class="tbl"><thead><tr><th>Item</th><th>Expiry</th><th>Copy</th></tr></thead><tbody>${items.map(i=>`<tr><td>${esc(i.name==='Other'&&i.other?i.other:i.name)}</td><td>${i.expiry?`<span class="chip ${cardStatus(i.expiry).c}">${jobDate(i.expiry)}</span>`:'<span class="muted">—</span>'}</td><td>${fl(i._kind||(kindPre+i.name))||'<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table>`;
 }
 async function pqqOpenFile(pid, path){
   const w=window.open('','_blank');
@@ -2070,6 +2100,12 @@ function complianceItems(){
   });
   // supplier company documents
   (SDATA.documents||[]).forEach(d=>{ const sup=((SUPPLIERS||[]).find(s=>s.id===d.supplier_id)||{}).name||'Supplier'; if(d.expiry) push({who:sup,type:'Supplier',cat:d.doc_type||'Document',subject:d.label,expiry:d.expiry,extra:/insur|liabil/i.test((d.doc_type||'')+' '+(d.label||''))?'Expired insurance stops POs being issued':'',act:`go('suppliers')`}); });
+  // supplier PQQ renewals
+  if(typeof PQQ_ST!=='undefined'){
+    if(PQQ_ST===null){ pqqStatusLoad().then(()=>{ const b=el('compBox'); if(b&&PQQ_ST) b.innerHTML=compInner(); }); }
+    else Object.entries(PQQ_RENEW||{}).forEach(([sid,d])=>{ if(!d) return; const s=(SUPPLIERS||[]).find(x=>x.id===sid); if(!s||s.archived_at) return;
+      push({who:s.name,type:'Supplier',cat:'PQQ renewal',subject:'Supplier PQQ',expiry:d,extra:'',act:`PQQV=null;openSupplierRecord('${sid}','pqq')`}); });
+  }
   // client documents
   (HQDATA&&HQDATA.documents?HQDATA.documents:[]).forEach(d=>{ if(d.expiry_date) push({who:clientName(d.client_id),type:'Client doc',cat:d.doc_type||'Document',subject:d.title,expiry:d.expiry_date,extra:''}); });
   // sort: red first, then soonest expiry
