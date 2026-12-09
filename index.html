@@ -1617,6 +1617,72 @@ async function eofUpload(kind, input){
 }
 async function eofRemove(path){ if(!confirm('Remove this document?')) return; const {d}=eofCollect(); EOF_.data=d; EOF_.files=EOF_.files.filter(f=>f.path!==path); eofDraw(); await eofSave(false,true); }
 
+/* ======================= THE ENGINEER: My jobs and My reports ======================= */
+let MYJOBS=null, MYREPS=null, MYREPS_F='all';
+async function myJobsLoad(){ const r=await epCall({action:'myJobs'}); MYJOBS=r.ok?r:{error:r.message}; if(CURRENT==='myjobs') go('myjobs'); }
+async function myRepsLoad(){ const r=await epCall({action:'myReports'}); MYREPS=r.ok?r:{error:r.message}; if(CURRENT==='myreports') go('myreports'); }
+function myNotLinked(t){ return `<div class="sechead"><h3>${t}</h3><span class="line"></span></div><div class="card">Your login isn’t linked to your engineer record yet.<div class="muted" style="margin-top:6px">Please ask the office to check the email on your record matches the one you log in with.</div></div>`; }
+function myJobWhen(j){ const a=j.my_start||j.start_date, b=j.my_end||j.end_date; return a||b?`${a?jobDate(a):'?'} – ${b?jobDate(b):'?'}`:'Dates to be confirmed'; }
+function myJobBucket(j){ const t=ymd(new Date()), a=j.my_start||j.start_date, b=j.my_end||j.end_date;
+  if(['completed','closed','invoiced','cancelled'].includes(String(j.status||'').toLowerCase())||(b&&b<t)) return 'past';
+  if(a&&a>t) return 'upcoming'; return 'now'; }
+function pageMyJobs(){
+  if(PROFILE.role!=='engineer') return emptyState('🔒','Engineers only','');
+  if(MYJOBS===null){ myJobsLoad(); return emptyState('⏳','Loading…',''); }
+  if(MYJOBS.error) return emptyState('⚠','Couldn’t load your jobs',esc(MYJOBS.error)+`<div style="margin-top:10px"><button class="btn-ghost" onclick="MYJOBS=null;go('myjobs')">Try again</button></div>`);
+  if(!MYJOBS.linked) return myNotLinked('🧰 My jobs');
+  const jobs=MYJOBS.jobs||[];
+  if(!jobs.length) return `<div class="sechead"><h3>🧰 My jobs</h3><span class="line"></span></div>`+emptyState('🧰','No jobs yet','Jobs appear here when the office adds you to a job’s team.');
+  const grp=k=>jobs.filter(j=>myJobBucket(j)===k).sort((a,b)=>String(a.my_start||a.start_date||'').localeCompare(String(b.my_start||b.start_date||'')));
+  const card=j=>`<div class="card" style="margin-bottom:10px;cursor:pointer" onclick="myJobView('${j.id}')"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <div style="flex:1;min-width:220px"><div style="font-weight:800">${esc(j.job_ref||'')} · ${esc(j.title||'')}</div>
+      <div class="muted" style="font-size:12.5px">${esc(j.client)}${j.site?' · '+esc(j.site.name||''):''}${j.site&&j.site.city?', '+esc(j.site.city):''} · ${myJobWhen(j)}${j.my_role?' · '+esc(j.my_role):''}</div></div>
+      ${j.rams?`<span class="chip grey">🦺 RAMS</span>`:''}<span class="muted">›</span></div></div>`;
+  const sec=(t,list)=>list.length?`<div style="font-weight:700;margin:14px 0 8px">${t} <span class="muted" style="font-weight:500">${list.length}</span></div>${list.map(card).join('')}`:'';
+  return `<div class="sechead"><h3>🧰 My jobs</h3><span class="sub">Jobs you’re on the team for</span><span class="line"></span><button class="btn-ghost" onclick="MYJOBS=null;go('myjobs')">Refresh</button></div>
+    ${sec('On now',grp('now'))}${sec('Coming up',grp('upcoming'))}${sec('Finished',grp('past').reverse())}`;
+}
+function myJobView(id){
+  const j=(MYJOBS.jobs||[]).find(x=>x.id===id); if(!j) return;
+  const s=j.site||{}, row=(l,v)=>v?`<tr><td class="muted" style="width:34%">${l}</td><td style="white-space:pre-wrap">${v}</td></tr>`:'';
+  const addr=[s.address,s.city,s.country].filter(Boolean).join(', ');
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
+  wrap.innerHTML=`<div class="modal" style="max-width:680px"><div class="modal-h"><h3>${esc(j.job_ref||'')} · ${esc(j.title||'')}</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b">
+      <table class="tbl"><tbody>${row('Client',esc(j.client))}${row('Status',esc(j.status||''))}${row('Your dates',myJobWhen(j))}${row('Your role',esc(j.my_role||''))}
+        ${row('Site',esc([s.name,s.code?'('+s.code+')':''].filter(Boolean).join(' ')))}${row('Site address',addr?`${esc(addr)} · <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}" target="_blank" rel="noopener">Map</a>`:'')}
+        ${row('Location on site',esc(j.location||''))}${row('Nearest A&amp;E',esc(s.nearest_ae||''))}
+        ${row('Project owner',j.manager?`${esc(j.manager.name||'')}${j.manager.email?` · <a href="mailto:${esc(j.manager.email)}">${esc(j.manager.email)}</a>`:''}`:'')}</tbody></table>
+      ${j.description?`<h4 style="margin:14px 0 6px">The work</h4><div style="white-space:pre-wrap;font-size:13.5px">${esc(j.description)}</div>`:''}
+      ${(j.team||[]).length?`<h4 style="margin:14px 0 6px">Team</h4><div>${j.team.map(m=>`<span class="chip ${m.me?'cyan':'grey'}" style="margin:2px">${esc(m.name)}${m.role?' · '+esc(m.role):''}</span>`).join('')}</div>`:''}
+      <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">${j.rams?`<button class="btn-ghost" onclick="closeForm();MYRAMS=null;go('myrams')">🦺 My RAMS for this job</button>`:'<span class="muted" style="font-size:12.5px">No RAMS issued for this job yet.</span>'}</div>
+    </div><div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Close</button></div></div>`;
+  document.body.appendChild(wrap);
+}
+function pageMyReports(){
+  if(PROFILE.role!=='engineer') return emptyState('🔒','Engineers only','');
+  if(MYREPS===null){ myRepsLoad(); return emptyState('⏳','Loading…',''); }
+  if(MYREPS.error) return emptyState('⚠','Couldn’t load your reports',esc(MYREPS.error)+`<div style="margin-top:10px"><button class="btn-ghost" onclick="MYREPS=null;go('myreports')">Try again</button></div>`);
+  if(!MYREPS.linked) return myNotLinked('📝 My reports');
+  const all=MYREPS.reports||[], types=[...new Set(all.map(r=>r.type))];
+  const list=all.filter(r=>MYREPS_F==='all'||r.type===MYREPS_F);
+  return `<div class="sechead"><h3>📝 My reports</h3><span class="sub">Reports you wrote or were added to</span><span class="line"></span><button class="btn-ghost" onclick="MYREPS=null;go('myreports')">Refresh</button></div>
+    <div class="jtabs" style="margin-bottom:10px"><button class="jtab ${MYREPS_F==='all'?'on':''}" onclick="MYREPS_F='all';go('myreports')">All <span class="muted" style="font-weight:500">${all.length}</span></button>${types.map(t=>{ const x=all.find(r=>r.type===t); return `<button class="jtab ${MYREPS_F===t?'on':''}" onclick="MYREPS_F='${t}';go('myreports')">${esc(x.label)}s <span class="muted" style="font-weight:500">${all.filter(r=>r.type===t).length}</span></button>`; }).join('')}</div>
+    <div class="card" style="overflow-x:auto">${list.length?`<table class="tbl"><thead><tr><th>Date</th><th>Report</th><th>Job / site</th><th>Engineer</th><th>Your hours</th><th>Status</th></tr></thead><tbody>${list.map(r=>`<tr style="cursor:pointer" onclick="myRepView('${r.type}','${r.id}')">
+        <td style="white-space:nowrap">${jobDate(r.date)}</td><td>${esc(r.label)}${r.added?' <span class="chip grey">added</span>':''}</td><td>${esc(r.job_ref)}${r.job_title?' – '+esc(r.job_title):''}<div class="muted" style="font-size:11.5px">${esc(r.site)}</div></td>
+        <td style="font-size:12.5px">${esc(r.engineer)}</td><td>${r.my_hours?esc(String(r.my_hours))+'h':'—'}</td><td>${r.status?statusChip(r.status):''}</td></tr>`).join('')}</tbody></table>`:'<div class="muted">No reports yet. Reports you submit, or that you’re added to with hours, appear here.</div>'}</div>`;
+}
+function myRepView(type,id){
+  const r=(MYREPS.reports||[]).find(x=>x.type===type&&x.id===id); if(!r) return;
+  const NAMES={work_completed:'Work completed',fault_description:'Fault',findings:'Findings',actions_taken:'Actions taken',work_planned_tomorrow:'Planned next',blockers:'Blockers',notes:'Notes',summary:'Summary',issues:'Issues'};
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
+  wrap.innerHTML=`<div class="modal" style="max-width:640px"><div class="modal-h"><h3>${esc(r.label)} · ${jobDate(r.date)}</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b"><div class="muted" style="font-size:12.5px;margin-bottom:10px">${esc(r.job_ref)}${r.job_title?' – '+esc(r.job_title):''}${r.site?' · '+esc(r.site):''}${r.engineer?' · '+esc(r.engineer):''}${r.my_hours?' · your hours '+esc(String(r.my_hours)):''}${r.progress!=null?' · '+esc(String(r.progress))+'% complete':''}</div>
+      ${Object.entries(r.text||{}).map(([k,v])=>`<h4 style="margin:10px 0 4px">${esc(NAMES[k]||k)}</h4><div style="white-space:pre-wrap;font-size:13.5px">${esc(v)}</div>`).join('')||'<div class="muted">No written details on this report.</div>'}</div>
+    <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Close</button></div></div>`;
+  document.body.appendChild(wrap);
+}
+
 /* ============ SETUP SCREEN (config not filled in yet) ============ */
 function renderSetup(){
   el('root').innerHTML=`<div class="center"><div class="authcard">
@@ -1839,6 +1905,10 @@ function renderShell(){
       ${nb('hq','🏠','HQ Overview', att?`<span class="nav-badge">${att}</span>`:'')}
       ${nb('digest','📨','Daily Digest')}
       ${nb('command','🛰','Command Centre')}
+      ${nl('👷 People &amp; Suppliers')}
+      ${nb('engineers','👷','Engineers')}
+      ${nb('compliance','🛡','Compliance')}
+      ${nb('suppliers','🚚','Suppliers')}
       ${nl('💼 Sales')}
       ${nb('qrequests','📥','Quote Requests')}
       ${nb('pipeline','🎯','Pipeline')}
@@ -1855,10 +1925,6 @@ function renderShell(){
       ${nb('commercial','📊','Commercial')}
       ${nb('creports','📈','Reports')}
       ${nb('xero','🔄','Send to Xero')}
-      ${nl('👷 People &amp; Suppliers')}
-      ${nb('engineers','👷','Engineers')}
-      ${nb('compliance','🛡','Compliance')}
-      ${nb('suppliers','🚚','Suppliers')}
       ${nl('📈 Reports &amp; Insights')}
       ${nb('reports','✓','Activity Feed')}
       ${nb('analytics','📊','Analytics')}
@@ -1918,7 +1984,7 @@ function renderShell(){
       <button class="nav-btn" data-page="quotes"><span class="ic">📝</span> Quote Requests</button>
       <button class="nav-btn" data-page="analytics"><span class="ic">📊</span> Analytics</button>`;
   const staffNav = (!isOffice && !isClient && !isSupplier) ? `
-      ${PROFILE.role==='engineer'?`<div class="navlabel">My work</div><button class="nav-btn" data-page="myrams"><span class="ic">🦺</span> My RAMS</button><button class="nav-btn" data-page="myinv"><span class="ic">🧾</span> My POs &amp; invoices</button>`:''}
+      ${PROFILE.role==='engineer'?`<div class="navlabel">My work</div><button class="nav-btn" data-page="myjobs"><span class="ic">🧰</span> My jobs</button><button class="nav-btn" data-page="myrams"><span class="ic">🦺</span> My RAMS</button><button class="nav-btn" data-page="myreports"><span class="ic">📝</span> My reports</button><button class="nav-btn" data-page="myinv"><span class="ic">🧾</span> My POs &amp; invoices</button>`:''}
       <div class="navlabel">Programme</div>
       <button class="nav-btn active" data-page="overview"><span class="ic">◫</span> Overview</button>
       <button class="nav-btn" data-page="sites"><span class="ic">▦</span> Sites &amp; Progress</button>
@@ -6106,7 +6172,7 @@ async function ntfRemove(id){
 /* Pages that still show the client picked in the side menu (release 9) */
 const CLIENT_SCOPED_PAGES=['sites','schedule','rota','teams','callouts','shifts','installs','gallery','project','documents','notify','quotes','requests','reports','overview','completed','checkins'];
 const TITLES={hq:'HQ — Business Overview',digest:'Daily Digest',clients:'Clients',jobs:'Job Status — Mobilisation Control',completed:'Completed Works',crm:'Pipeline',pipeline:'Pipeline',command:'Command Centre',checkins:'Site Check-ins',engineers:'Engineers',personrec:'Engineer',compliance:'Compliance — Expiries & Right to Work',overview:'Programme Overview',sites:'Progress',schedule:'Schedule',rota:'Shift Rota',teams:'Site Team Profiles',installs:'Install Reports',risks:'Risk Register',callouts:'Call-Out Reports',shifts:'Shift Reports',reports:'Activity Feed',gallery:'Photo Evidence',analytics:'Analytics & Insights',documents:'Documents',notify:'Email Updates',project:'Project Plan',requests:'Work Requests',quotes:'Quote Requests',quality:'Quality & Handover',suppliers:'Suppliers — Labour Partners',finance:'Profit & Margins',sup_home:'Dashboard',sup_engineers:'Engineers',sup_jobs:'Bookings',sup_timesheets:'Timesheets',sup_feedback:'Performance & Feedback',sup_docs:'Compliance & Documents'};
-TITLES.enginv='Engineer invoices'; TITLES.myinv='My POs & invoices';
+TITLES.enginv='Engineer invoices'; TITLES.myinv='My POs & invoices'; TITLES.myjobs='My jobs'; TITLES.myreports='My reports';
 function go(page){
   CURRENT=page;
   document.querySelectorAll('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
@@ -6125,6 +6191,8 @@ function go(page){
     else if(page==='suprec')html=pageSupRec();
     else if(page==='myrams')html=pageMyRams();
     else if(page==='myinv')html=pageMyInv();
+    else if(page==='myjobs')html=pageMyJobs();
+    else if(page==='myreports')html=pageMyReports();
     else if(page==='enginv')html=pageEngInv();
     else if(page==='sup_pos')html=pageSupPOs();
     else if(page==='sup_company')html=pageSupCompany();
@@ -10887,11 +10955,11 @@ async function pplLoginFill(){
   if(!jobCan('users.manage')){ box.remove(); return; }
   const w=pplRec(); if(!w) return;
   const head='<h4 style="margin:0 0 6px">Platform login</h4>';
-  if(!w.engineer_id){ box.innerHTML=head+'<div class="muted" style="font-size:12.5px">Logins are for engineers on Mercury’s own list. Supplier-provided engineers aren’t set up for their own login.</div>'; return; }
-  const out=await xoInvoke('staff-admin',{action:'engStatus',engineerId:w.engineer_id});
+  if(!w.engineer_id && !w.supplier_engineer_id){ box.innerHTML=head+'<div class="muted" style="font-size:12.5px">This person isn’t on an engineer list yet, so they can’t have a login.</div>'; return; }
+  const out=await xoInvoke('staff-admin',{action:'engStatus',engineerId:w.engineer_id||null,workerId:w.id});
   if(!el('pplLoginBox')) return;
   if(!out.ok){ box.innerHTML=head+`<div style="color:var(--red);font-size:12.5px">${esc(out.message||'Could not check the login.')}</div>`; return; }
-  const pw=PPL_PW&&PPL_PW.eng===w.engineer_id?`<div class="box" style="background:var(--green-soft);border-radius:10px;padding:10px 12px;margin:8px 0;font-size:13px">
+  const pw=PPL_PW&&PPL_PW.eng===(w.engineer_id||w.id)?`<div class="box" style="background:var(--green-soft);border-radius:10px;padding:10px 12px;margin:8px 0;font-size:13px">
       <b>Give these login details to ${esc(w.full_name)}</b> — the password is only shown this once:
       <div style="font-family:monospace;margin-top:4px;line-height:1.7">Platform: ${esc(location.origin+location.pathname)}<br>Email: ${esc(PPL_PW.email)}<br>Temporary password: <b>${esc(PPL_PW.password)}</b></div>
       <button class="btn-ghost" style="margin-top:6px;padding:4px 10px" onclick="pplCopyLogin()">Copy details</button></div>`:'';
@@ -10902,15 +10970,15 @@ async function pplLoginFill(){
   else body=`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;font-size:12.5px">${out.login.active?'<span class="chip green">Active</span>':'<span class="chip grey">Access removed</span>'} ${esc(out.email)} · last signed in ${out.login.last_sign_in?xoWhen(out.login.last_sign_in):'never'}</div>
       <button class="btn-ghost" style="padding:4px 9px" onclick="pplLoginPassword('${out.login.id}')">Reset password</button>
       ${out.login.active?`<button class="btn-ghost" style="padding:4px 9px;color:var(--red)" onclick="pplLoginAccess('${out.login.id}',false)">Remove access</button>`:`<button class="btn-ghost" style="padding:4px 9px" onclick="pplLoginAccess('${out.login.id}',true)">Restore access</button>`}</div>
-      <div class="muted" style="font-size:12px;margin-top:6px">They see <b>My RAMS</b> for jobs whose team they’re on. If you change their email above, their login stops matching — make a new login with the new email.</div>`;
+      <div class="muted" style="font-size:12px;margin-top:6px">They see <b>My jobs</b>, <b>My RAMS</b> and <b>My reports</b> for jobs whose team they’re on${w.worker_type==='self_employed'?', and <b>My POs &amp; invoices</b>':''}. If you change their email above, their login stops matching — make a new login with the new email.</div>`;
   box.innerHTML=head+pw+body+'<div class="savemsg" id="pplLoginMsg"></div>';
 }
 async function pplLoginCreate(){
   const w=pplRec(); if(!w||!confirm(`Create a platform login for ${w.full_name}?`)) return;
   const pw=stNewPassword();
-  const out=await xoInvoke('staff-admin',{action:'engCreate',engineerId:w.engineer_id,password:pw});
+  const out=await xoInvoke('staff-admin',{action:'engCreate',engineerId:w.engineer_id||null,workerId:w.id,password:pw});
   if(!out.ok) return clSay('pplLoginMsg',out.message||'Not created.','err');
-  const s=pplSrc(w)||{}; PPL_PW={eng:w.engineer_id,email:String(s.email||'').trim().toLowerCase(),password:pw};
+  const s=pplSrc(w)||{}; PPL_PW={eng:w.engineer_id||w.id,email:String(s.email||'').trim().toLowerCase(),password:pw};
   await pplLoginFill(); clSay('pplLoginMsg','✓ '+out.message,'ok');
 }
 async function pplLoginPassword(id){
@@ -10918,7 +10986,7 @@ async function pplLoginPassword(id){
   const pw=stNewPassword();
   const out=await xoInvoke('staff-admin',{action:'password',id,password:pw});
   if(!out.ok) return clSay('pplLoginMsg',out.message||'Not changed.','err');
-  const s=pplSrc(w)||{}; PPL_PW={eng:w.engineer_id,email:String(s.email||'').trim().toLowerCase(),password:pw};
+  const s=pplSrc(w)||{}; PPL_PW={eng:w.engineer_id||w.id,email:String(s.email||'').trim().toLowerCase(),password:pw};
   pplLoginFill();
 }
 async function pplLoginAccess(id,on){
