@@ -1804,13 +1804,54 @@ async function engPickNoJob(page){
   CLIENT=c; ENGCTX={job:null, nojob:true, client:c.id, ref:'No job yet', title:'', clientName:c.name};
   await loadClientData(); go(page);
 }
+/* engineers' report pages: "All clients" by default – one list across every client;
+   choosing a client shows that client's page exactly as before */
+let ENG_ALL=true, ENG_ALLDATA={};
+const ENG_RPT_TABLE={callouts:['callout_reports','callout','New Call-Out'],shifts:['shift_reports','shift','New Shift Report'],installs:['progress_reports','install','New Install Report']};
 function engCtxBar(page){
   if(PROFILE.role!=='engineer'||!ENG_RPT_PAGES[page]) return '';
   const list=activeClients();
   return `<div class="card obform" style="margin-bottom:12px;padding:10px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="font-size:13px;font-weight:600">Client</span>
-    <select style="width:auto;min-width:240px" onchange="engSetClient(this.value,'${page}')">${list.map(c=>`<option value="${c.id}" ${CLIENT&&c.id===CLIENT.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>`;
+    <select style="width:auto;min-width:240px" onchange="engSetClient(this.value,'${page}')"><option value="__all" ${ENG_ALL?'selected':''}>All clients</option>${list.map(c=>`<option value="${c.id}" ${!ENG_ALL&&CLIENT&&c.id===CLIENT.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>`;
 }
-async function engSetClient(id,page){ const c=(CLIENTS||[]).find(x=>x.id===id); if(!c) return; CLIENT=c; await loadClientData(); go(page); }
+async function engSetClient(id,page){
+  if(id==='__all'){ ENG_ALL=true; ENG_ALLDATA={}; go(page); return; }
+  const c=(CLIENTS||[]).find(x=>x.id===id); if(!c) return; ENG_ALL=false; CLIENT=c; await loadClientData(); go(page);
+}
+async function engAllLoad(page){
+  const t=ENG_RPT_TABLE[page];
+  const r=await sb.from(t[0]).select('*').order('submitted_at',{ascending:false}).limit(300);
+  ENG_ALLDATA[page]=r.error?{error:r.error.message}:(r.data||[]);
+  if(CURRENT===page) go(page);
+}
+function engAllReports(page){
+  const t=ENG_RPT_TABLE[page], data=ENG_ALLDATA[page];
+  const head=`<div class="sechead"><h3>${esc(TITLES[page]||'')}</h3><span class="sub">All clients</span><span class="line"></span><button class="addbtn" onclick="engNewReport('${page}')">＋ ${esc(t[2])}</button></div>`;
+  if(data===undefined){ engAllLoad(page); return head+emptyState('⏳','Loading…',''); }
+  if(data.error) return head+emptyState('⚠','Couldn’t load reports',esc(data.error));
+  if(!data.length) return head+emptyState('📝','No reports yet',`Tap “${esc(t[2])}” to write one.`);
+  const cname=id=>((CLIENTS||[]).find(c=>c.id===id)||{}).name||'';
+  return head+`<div class="card" style="overflow-x:auto"><table class="tbl"><thead><tr><th>Date</th><th>Client</th><th>Site</th><th>Engineer(s)</th><th>${page==='installs'?'Progress':'Status'}</th></tr></thead><tbody>${data.map(r=>`<tr style="cursor:pointer" onclick="ENG_ALL=false;enterClientTo('${r.client_id}','${page}','${r.id}')">
+      <td style="white-space:nowrap">${jobDate(String(r.report_date||r.shift_date||r.submitted_at||'').slice(0,10))}</td><td>${esc(cname(r.client_id))}</td><td>${esc(r.site_name||'')}</td><td style="font-size:12.5px">${esc(r.engineer||'')}</td>
+      <td>${page==='installs'?(r.progress_pct!=null?esc(String(r.progress_pct))+'%':''):(r.status?statusChip(r.status):'')}</td></tr>`).join('')}</tbody></table>
+      <div class="muted" style="font-size:12px;margin-top:8px">Showing the latest ${data.length}. Click a report to open it, or choose a client above to see just theirs.</div></div>`;
+}
+function engNewReport(page){
+  const list=activeClients();
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
+  wrap.innerHTML=`<div class="modal" style="max-width:460px"><div class="modal-h"><h3>${esc(ENG_RPT_TABLE[page][2])}</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b obform"><div class="fld"><label>Which client is it for? <span class="req">*</span></label><select id="eng_new_cli"><option value="">— choose —</option>${list.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
+      <div class="muted" style="font-size:12px">You choose the job (or “No job set up yet”) on the report itself.</div></div>
+    <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn" style="width:auto" onclick="engNewGo('${page}')">Continue</button></div><div class="savemsg" id="saveMsg" style="padding-bottom:14px"></div></div>`;
+  document.body.appendChild(wrap);
+}
+async function engNewGo(page){
+  const id=val('eng_new_cli'); if(!id) return msg('Choose the client.','err');
+  const c=(CLIENTS||[]).find(x=>x.id===id); if(!c) return;
+  closeForm(); ENG_ALL=false; CLIENT=c; await loadClientData(); go(page);
+  const type=ENG_RPT_TABLE[page][1];
+  setTimeout(()=>{ if(type==='install') openInstallForm(); else openForm(type); },50);
+}
 
 /* ============ SETUP SCREEN (config not filled in yet) ============ */
 function renderSetup(){
@@ -1915,7 +1956,7 @@ async function enterClientTo(id,page,focusId){
   const office = PROFILE.role==='admin' && VIEW!=='client' && !SUPPREVIEW;
   if(office && (!page || page==='overview')) page='sites';
   if(office) renderShell();
-  const crumb=document.querySelector('.crumb'); if(crumb) crumb.textContent=CLIENT.name;
+  const crumb=document.querySelector('.crumb'); if(crumb && PROFILE.role!=='engineer') crumb.textContent=CLIENT.name;
   const sel=el('cliSelect'); if(sel) sel.value=CLIENT.id;
   go(page||'overview');
   if(focusId){ setTimeout(()=>{ const elx=document.getElementById('rec_'+focusId); if(elx){ elx.scrollIntoView({behavior:'smooth',block:'center'}); elx.classList.add('flash'); } }, 250); }
@@ -2121,7 +2162,6 @@ function renderShell(){
       <button class="nav-btn" data-page="myjobs"><span class="ic">🧰</span> My jobs</button>
       <button class="nav-btn" data-page="jobphotos"><span class="ic">📷</span> Job Photos</button>
       <button class="nav-btn" data-page="myrams"><span class="ic">🦺</span> My RAMS</button>
-      <button class="nav-btn" data-page="myreports"><span class="ic">📝</span> My reports</button>
       <button class="nav-btn" data-page="myrisks"><span class="ic">⚠</span> Risk Register</button>
       <button class="nav-btn" data-page="myinv"><span class="ic">🧾</span> My POs &amp; invoices</button>
       <div class="navlabel">Write a report</div>
@@ -6328,6 +6368,7 @@ function go(page){
   // engineers: report pages first ask which of their jobs it's for (that sets the client)
   const engGate=PROFILE&&PROFILE.role==='engineer'?engRptGate(page):null;
   if(engGate!==null){ el('content').innerHTML=engGate; return; }
+  if(PROFILE&&PROFILE.role==='engineer'&&ENG_ALL&&ENG_RPT_PAGES[page]){ el('content').innerHTML=engCtxBar(page)+engAllReports(page); return; }
   try{
     if(page==='hq')html=(PROFILE.role==='admin'?pageHQ2():pageHQ());
     else if(page==='digest')html=(PROFILE.role==='admin'?pageDigest2():pageDigest());
