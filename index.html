@@ -939,7 +939,7 @@ function obHeadHtml(kind, party, p, canAct){
   const live=['sent','returned'].includes(p.status), k=`'${kind}'`;
   return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
       ${live&&canAct?`<button class="edit-btn" onclick="obSendForm(${k},'${party.id}','${p.id}')">✉ Email link again</button><button class="edit-btn" onclick="obCopy(${k},'${p.token}')">🔗 Copy link</button><button class="edit-btn" style="color:var(--red)" onclick="obCancel(${k},'${p.id}')">Cancel</button>`:''}
-      ${p.status==='submitted'&&canAct?`<button class="btn" style="width:auto" onclick="obApproveForm(${k},'${p.id}')">✓ Approve</button><button class="btn-ghost" onclick="obReturnForm(${k},'${p.id}')">↩ Send back</button>`:''}</div>
+      ${p.status==='submitted'&&canAct?`<button class="btn" style="width:auto" onclick="obApproveForm(${k},'${p.id}')">✓ Approve</button><button class="btn-ghost" onclick="obReturnForm(${k},'${p.id}')">↩ Send back</button>`:''}${tdBtn(kind==='client'?'client_form':'pqq',p.id,kind==='client'?'this client form':'this PQQ')}</div>
     <div style="font-size:12.5px;margin-top:8px">Sent ${p.sent_to?'to <b>'+esc(p.sent_to)+'</b> ':''}on ${jobDate(String(p.sent_at).slice(0,10))} by ${esc(obWho(p.sent_by))}${live?` · link works until ${jobDate(p.link_expires)}`:''}
       ${p.saved_at&&live?` · they last saved it ${jobDate(String(p.saved_at).slice(0,10))}`:''}${p.submitted_at?` · submitted ${jobDate(String(p.submitted_at).slice(0,10))}`:''}
       ${p.reviewed_at?` · ${p.status==='approved'?'approved':'reviewed'} ${jobDate(String(p.reviewed_at).slice(0,10))} by ${esc(obWho(p.reviewed_by))}`:''}</div>
@@ -1346,7 +1346,7 @@ function eiView(id){
       ${can?`<div class="fld" style="margin-top:12px"><label>Note (required to dispute)</label><textarea id="eiv_note" rows="2" placeholder="Approve: optional note · Dispute: tell the engineer what’s wrong"></textarea></div>`:''}
       ${i.status==='review'&&!can?'<div class="muted" style="font-size:12.5px;margin-top:10px">Only the project owner (or Directors, System Admin and Accounts) can approve or dispute this.</div>':''}
     </div>
-    <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Close</button>${can?`<button class="btn-ghost" style="color:var(--red)" id="eivDis" onclick="eiDecide('${i.id}','dispute')">Dispute</button><button class="btn" id="eivOk" style="width:auto" onclick="eiDecide('${i.id}','approve')">✓ Approve</button>`:''}</div>
+    <div class="modal-foot">${tdBtn('engineer_invoice',i.id,'invoice '+i.invoice_no)}<button class="btn-ghost" onclick="closeForm()">Close</button>${can?`<button class="btn-ghost" style="color:var(--red)" id="eivDis" onclick="eiDecide('${i.id}','dispute')">Dispute</button><button class="btn" id="eivOk" style="width:auto" onclick="eiDecide('${i.id}','approve')">✓ Approve</button>`:''}</div>
     <div class="savemsg" id="saveMsg" style="padding:0 18px 14px"></div></div>`;
   document.body.appendChild(wrap);
 }
@@ -1444,7 +1444,7 @@ function pplObHtml(){
   return `<div class="card" style="margin-bottom:12px"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><h4 style="margin:0;flex:1">Engineer details form ${pqqChip(p.status)} ${p.self_employed?'<span class="chip cyan">Self-employed version</span>':''}</h4>
       ${live&&can?`<button class="edit-btn" onclick="eoSendForm('${w.id}','${p.id}')">✉ Email link again</button><button class="edit-btn" onclick="eoCopy('${p.token}')">🔗 Copy link</button><button class="edit-btn" style="color:var(--red)" onclick="eoCancel('${p.id}')">Cancel</button>`:''}
       ${p.status==='submitted'&&can?`<button class="btn" style="width:auto" onclick="eoApproveForm('${p.id}')">✓ Approve</button><button class="btn-ghost" onclick="eoReturnForm('${p.id}')">↩ Send back</button>`:''}
-      ${['approved','cancelled'].includes(p.status)?sendBtn:''}</div>${intro}
+      ${['approved','cancelled'].includes(p.status)?sendBtn:''}${tdBtn('engineer_form',p.id,'this details form')}</div>${intro}
       <div style="font-size:12.5px;margin-top:8px">Sent ${p.sent_to?'to <b>'+esc(p.sent_to)+'</b> ':''}on ${jobDate(String(p.sent_at).slice(0,10))} by ${esc(obWho(p.sent_by))}${live?` · link works until ${jobDate(p.link_expires)}`:''}${p.submitted_at?` · submitted ${jobDate(String(p.submitted_at).slice(0,10))}`:''}${p.reviewed_at?` · ${p.status==='approved'?'approved':'reviewed'} ${jobDate(String(p.reviewed_at).slice(0,10))} by ${esc(obWho(p.reviewed_by))}`:''}</div>
       ${p.review_note?`<div style="margin-top:6px;font-size:12.5px"><b>${p.status==='returned'?'Sent back because':'Note'}:</b> ${esc(p.review_note)}</div>`:''}</div>
     ${Object.keys(d).length?`<div class="row2">${cardT('Personal',`<table class="tbl"><tbody>${row('Name',pe.full_name)}${row('Phone',pe.phone)}${row('Email',pe.email)}${row('Home address',pe.address)}${row('Date of birth',pe.dob?jobDate(pe.dob):'')}${row('Nationality',pe.nationality)}${row('Trade',pe.trade)}${row('Emergency contact',[nk.name,nk.relationship,nk.phone].filter(Boolean).join(' · '))}</tbody></table>`)}
@@ -1853,6 +1853,58 @@ async function engNewGo(page){
   setTimeout(()=>{ if(type==='install') openInstallForm(); else openForm(type); },50);
 }
 
+/* ================= TEST MODE: delete permanently =================
+   Settings → Test mode (Directors / System Admin). While on, "🗑 Delete permanently"
+   buttons appear; the database checks permission, test mode and Xero, shows a preview,
+   and keeps a copy of everything removed (deleted_backup). */
+let TM={on:false, can:false};
+async function tmLoad(){ try{ const r=await sb.rpc('test_mode_state'); if(!r.error&&r.data) TM=r.data; }catch(e){} }
+function tdBtn(kind,id,label,small){
+  if(!TM.on||!TM.can||!id) return '';
+  return `<button class="btn-ghost" style="color:var(--red);${small?'padding:3px 8px;font-size:12px':''}" title="Test mode: delete permanently" onclick="event.stopPropagation();tdDelete('${kind}','${id}','${jss(label||'')}')">🗑${small?'':' Delete permanently'}</button>`;
+}
+const TD_NAMES={quote:'quote',job:'job',po:'PO',client:'client',supplier:'supplier',engineer:'engineer',callout:'call-out report',shift:'shift report',install:'install report',daily:'daily report',risk:'risk',pqq:'PQQ',client_form:'client form',engineer_form:'engineer details form',engineer_invoice:'engineer invoice',supplier_invoice:'supplier invoice'};
+const TD_AFTER={quote:'quotereg',job:'jobreg',po:'poreg',client:'clients',supplier:'suppliers',engineer:'engineers',risk:'risks',engineer_invoice:'enginv',supplier_invoice:'suppinv'};
+async function tdDelete(kind,id,label){
+  const pv=await sb.rpc('test_delete',{p_kind:kind,p_id:id,p_preview:true});
+  const res=pv.error?{ok:false,message:pv.error.message}:pv.data;
+  if(!res||!res.ok) return alert((res&&res.message)||'Can’t delete this.');
+  const counts=Object.entries(res.counts||{}).sort((a,b)=>b[1]-a[1]);
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='tdModal'; wrap.style.zIndex=1100;
+  wrap.innerHTML=`<div class="modal" style="max-width:520px"><div class="modal-h"><h3>🗑 Delete ${esc(TD_NAMES[kind]||kind)} permanently</h3><button class="modal-x" onclick="el('tdModal').remove()">✕</button></div>
+    <div class="modal-b obform"><div style="margin-bottom:8px"><b>${esc(label||'')}</b> and everything linked to it will be removed from Mercury:</div>
+      <table class="tbl"><tbody>${counts.map(([t,n])=>`<tr><td>${esc(t.replace(/_/g,' '))}</td><td style="text-align:right">${n}</td></tr>`).join('')}</tbody></table>
+      <div class="note" style="margin:10px 0">This can’t be undone from the screens (a copy is kept in the database). Logins are kept, just unlinked. Nothing in Xero is touched.</div>
+      <div class="fld"><label>Type <b>DELETE</b> to confirm</label><input id="td_ok" autocomplete="off"></div></div>
+    <div class="modal-foot"><button class="btn-ghost" onclick="el('tdModal').remove()">Cancel</button><button class="btn" id="tdGo" style="width:auto;background:var(--red)" onclick="tdDeleteGo('${kind}','${id}')">Delete permanently</button></div>
+    <div class="savemsg" id="tdMsg" style="padding:0 18px 14px"></div></div>`;
+  document.body.appendChild(wrap);
+}
+async function tdDeleteGo(kind,id){
+  if(String(val('td_ok')).trim().toUpperCase()!=='DELETE'){ el('tdMsg').textContent='Type DELETE to confirm.'; return; }
+  el('tdGo').disabled=true; el('tdMsg').textContent='Deleting…';
+  const r=await sb.rpc('test_delete',{p_kind:kind,p_id:id,p_preview:false});
+  const res=r.error?{ok:false,message:r.error.message}:r.data;
+  if(!res||!res.ok){ el('tdGo').disabled=false; el('tdMsg').textContent=(res&&res.message)||'Not deleted.'; return; }
+  const n=Object.values(res.counts||{}).reduce((a,b)=>a+b,0);
+  alert(`Deleted: ${n} record${n===1?'':'s'} removed.`);
+  const back=TD_AFTER[kind]||CURRENT;
+  location.href=location.pathname+'?page='+encodeURIComponent(back);   // reload everything fresh
+}
+async function tmToggle(on){
+  if(on && !confirm('Turn ON test mode?\n\nDirectors and System Admin will see “Delete permanently” buttons on quotes, jobs, POs, reports, clients, suppliers and engineers. Turn it off before you go fully live.')) return;
+  const r=await sb.rpc('set_test_mode',{p_on:!!on});
+  if(r.error) return alert(r.error.message);
+  TM=r.data; renderShell(); go('settings');
+}
+function tmSettingsCard(){
+  if(!TM.can) return '';
+  return `<div class="card" style="padding:12px 14px;margin-bottom:14px;${TM.on?'border-left:3px solid var(--red)':''}">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><div style="font-weight:700;margin-bottom:4px">🧪 Test mode ${TM.on?'<span class="chip red">ON</span>':'<span class="chip grey">Off</span>'}</div>
+      <div class="muted" style="font-size:12.5px">While it’s on, Directors and System Admin can <b>delete records permanently</b> (with everything linked to them), e.g. to clear out test data. Anything already in Xero can’t be deleted. Turn it off before going fully live.</div></div>
+      <button class="${TM.on?'btn':'btn-ghost'}" style="width:auto" onclick="tmToggle(${TM.on?'false':'true'})">${TM.on?'Turn test mode off':'Turn test mode on'}</button></div></div>`;
+}
+
 /* ============ SETUP SCREEN (config not filled in yet) ============ */
 function renderSetup(){
   el('root').innerHTML=`<div class="center"><div class="authcard">
@@ -1923,6 +1975,7 @@ async function startApp(){
     await loadSuppliers();
     await loadEngHr();
     await loadEngReg();
+    await tmLoad();
     renderShell();
     go('hq');
     engInvLoad();   // engineer invoices waiting for review: badge on the menu
@@ -2209,6 +2262,7 @@ function renderShell(){
         <div class="spacer"></div>
         ${(!isAdmin && !isSupplier && !isClient && PROFILE.role!=='engineer' && CLIENTS.length>1)?`<select class="cli-select" id="cliSelect">${activeClients().map(c=>`<option value="${c.id}" ${CLIENT&&c.id===CLIENT.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`:''}
         ${isOffice?`<span class="viewbadge internal" title="You are in the Mercury internal view">🛠 Internal</span>`:''}
+        ${isOffice&&TM.on?`<span class="viewbadge" style="background:rgba(239,68,68,.15);color:var(--red);cursor:pointer" title="Delete buttons are showing" onclick="go('settings')">🧪 Test mode</span>`:''}
         ${VIEW!=='client'?`<button class="theme-toggle" onclick="toggleTheme()" title="Light / dark mode">🌓</button>`:''}
         <div class="notifwrap" id="notifWrap">${bellHtml()}</div>
         <div class="live"><span class="beat"></span> Live</div>
@@ -4137,7 +4191,7 @@ function addBtn(type,label){ return VIEW==='client'?'':`<button class="addbtn" o
 function capHeader(title,sub,type,label){
   return `<div class="sechead"><h3>${title}</h3><span class="sub">${sub||''}</span><span class="line"></span>${addBtn(type,label)}</div>`;
 }
-function pdfCell(type,r){ return `<button class="edit-btn" onclick="downloadRecordPdf('${type}','${r.id}')">⬇ PDF</button>`; }
+function pdfCell(type,r){ return `<button class="edit-btn" onclick="downloadRecordPdf('${type}','${r.id}')">⬇ PDF</button>`+(PROFILE&&PROFILE.role==='admin'&&['callout','shift','install','daily'].includes(type)?' '+tdBtn(type,r.id,(type==='install'?'install':type)+' report '+(r.site_name||''),true):''); }
 /* Customer signature on a completed sheet. Opens the stored PNG. */
 function viewSig(type,id){
   const arr = type==='callout'?(DATA.callouts||[]):(DATA.shifts||[]);
@@ -6686,6 +6740,7 @@ function openJobForm(id){
         +pane('reports',`<div id="jobReports"><div class="muted">Loading…</div></div>`)+pane('atts',`<div id="jobAtts"><div class="muted">Loading…</div></div>`)+pane('hist',`<div id="jobHist"><div class="muted">Loading…</div></div>`)}
     </div>
     <div class="modal-foot">
+      ${!isNew?tdBtn('job',j.id,j.job_ref||j.title||'this job'):''}
       ${!isNew&&!j.archived_at&&jobCan('jobs.edit')?`<button class="btn-ghost" style="color:var(--red)" onclick="archiveJob('${j.id}')">Archive</button>`:''}
       ${j.archived_at&&jobCan('records.restore')?`<button class="btn-ghost" onclick="restoreJob('${j.id}')">Restore</button>`:''}
       <button class="btn-ghost" onclick="closeForm()">${canEdit?'Cancel':'Close'}</button>
@@ -7026,6 +7081,7 @@ function renderQuoteModal(){
   const vers=(QEDIT.versions||[]).length?`<div class="muted" style="font-size:12px;margin-top:8px">${q.restored_from_revision?`<b>This revision is a copy of the ${qRevLabel(q.restored_from_revision)==='Original'?'original':qRevLabel(q.restored_from_revision)}.</b> `:''}Previous versions: ${QEDIT.versions.map(v=>`<a href="#" onclick="event.preventDefault();qShowVersion(${v.revision})">${qRevLabel(v.revision)}</a> (${jobDate(v.saved_at)})${canBack?` <button class="btn-ghost" style="padding:2px 8px;font-size:11.5px" onclick="qRestoreVersion(${v.revision})">Go back to ${qRevLabel(v.revision)==='Original'?'the original':qRevLabel(v.revision)}</button>`:''}`).join(' · ')}</div>`:'';
   // action buttons by status
   const b=[];
+  if(!isNew) b.push(tdBtn('quote',q.id,q.quote_ref||q.title||'this quote'));
   const canQ=jobCan('quotes.create');
   if(!isNew && jobCan('history.view')) b.push(`<button class="btn-ghost" onclick="qHistory()">History</button>`);
   if(!isNew && q.quote_ref && jobCan('quotes.create') && jobCan('margins.view')) b.push(`<button class="btn-ghost" onclick="qCopyForm()" title="Make a new quote from this one, to change as you need">Copy</button>`);
@@ -7738,6 +7794,7 @@ function renderPOModal(){
     const pdf=(PEDIT.atts||[]).find(a=>a.supplier_invoice_id===x.id && !a.archived_at);
     return `<tr${x.status==='void'?' style="opacity:.55;text-decoration:line-through"':''}><td>${esc(x.invoice_no)}</td><td>${jobDate(x.invoice_date)}</td><td style="font-size:12.5px">${ls}</td><td style="text-align:right">${jobMoney(x.net_amount,cur)}${x.vat_amount!=null?`<div class="muted" style="font-size:11px">VAT ${jobMoney(x.vat_amount,cur)}</div>`:''}</td><td style="white-space:nowrap">${x.status!=='void'?siPayChip(x)+' ':''}${pdf?`<button class="btn-ghost" style="padding:3px 8px" onclick="poOpenAttachment('${pdf.id}')">PDF</button> `:''}${x.status==='void'?'Void: '+esc(x.void_reason||''):(jobCan('costs.enter')?`<button class="btn-ghost" style="padding:3px 8px" onclick="poVoidInvoice('${x.id}')">Void</button>`:'')}</td></tr>`; }).join('');
   const b=[];
+  if(!isNew) b.push(tdBtn('po',p.id,p.po_ref||'this PO'));
   if(!isNew && p.status!=='draft') b.push(`<button class="btn-ghost" onclick="poDownloadPdf()">⬇ PDF</button>`);
   if(!isNew && p.status==='draft' && PEDIT.lines.length) b.push(`<button class="btn-ghost" onclick="poPreviewPdf()">Preview PDF</button>`);
   if(!isNew && ['open','part_invoiced','completed'].includes(p.status) && jobCan('costs.enter')) b.push(`<button class="btn" onclick="poInvoiceForm()">Invoice now</button>`);
@@ -9805,6 +9862,7 @@ function pageSettings(){
         <div class="fld" style="align-self:flex-end"><button class="btn" style="width:auto" onclick="stMyPassword()">Change password</button></div></div>
       <div class="savemsg" id="mpMsg"></div></div>`;
   if(!stIsDirector()) return `<div class="sechead"><h3>⚙ Settings</h3><span class="line"></span></div>${mine}`;
+  const tmCard=tmSettingsCard();
   let staff;
   if(ST_ERR) staff=`<div class="card" style="padding:14px"><div style="color:var(--red);margin-bottom:8px">${esc(ST_ERR)}</div><button class="btn-ghost" onclick="stReload()">Try again</button></div>`;
   else if(!ST){ if(!ST_LOADING) stLoad(); staff=`<div class="card muted" style="padding:18px">Loading staff users…</div>`; }
@@ -9827,7 +9885,7 @@ function pageSettings(){
     staff=`${pw}${note}<div class="card" style="padding:8px 10px;overflow-x:auto"><table class="tbl"><thead><tr><th>Name</th><th>Role</th><th>Last signed in</th><th>Status</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="5" class="muted" style="padding:12px">No staff users yet.</td></tr>'}</tbody></table></div>
       <div class="muted" style="font-size:12px;margin-top:8px">Roles: ${roles.map(r=>`<b>${esc(r.name)}</b>${r.description?' — '+esc(r.description):''}`).join(' · ')}. Client and supplier logins are managed on the client’s or supplier’s own page.</div>`;
   }
-  return `<div class="sechead"><h3>⚙ Settings</h3><span class="line"></span></div>${mine}
+  return `<div class="sechead"><h3>⚙ Settings</h3><span class="line"></span></div>${tmCard}${mine}
     <div class="sechead"><h3>👥 Staff users</h3><span class="sub">Directors and System Admin</span><span class="line"></span>${ST?`<button class="btn" style="width:auto" onclick="stAddForm()">＋ Add staff user</button>`:''}<button class="btn-ghost" onclick="stReload()">Refresh</button></div>${staff}${etplHtml()}`;
 }
 async function stMyPassword(){
@@ -10540,7 +10598,7 @@ function pageClientRec(){
   return `<div class="sechead"><button class="btn-ghost" style="padding:4px 10px" onclick="go('clients')">← Clients</button>
       <h3 style="margin-left:6px"><span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${esc(c.brand_color||'#38bdf8')};margin-right:7px"></span>${esc(c.name)}</h3>
       <span class="sub">${c.archived_at?'<span class="chip grey">Archived</span>':clStatusChip(a)}${obPendChip(c)} ${a.entity_code?`<span class="chip">${esc(a.entity_code)}</span>`:''}</span><span class="line"></span>
-      ${c.archived_at?'':`<button class="btn-ghost" onclick="enterClient('${c.id}')">Client pages →</button><button class="btn-ghost" onclick="viewAsClient('${c.id}')">👁 View as client</button>`}
+      ${tdBtn('client',c.id,c.name)}${c.archived_at?'':`<button class="btn-ghost" onclick="enterClient('${c.id}')">Client pages →</button><button class="btn-ghost" onclick="viewAsClient('${c.id}')">👁 View as client</button>`}
       ${c.archived_at?(jobCan('records.restore')?`<button class="btn-ghost" onclick="clRestore()">Restore</button>`:''):(clCanEdit()?`<button class="btn-ghost" style="color:var(--red)" onclick="clArchive()">Archive</button>`:'')}</div>
     ${c.archived_at?`<div class="card" style="margin-bottom:12px;border-color:var(--line2)"><b>Archived</b> ${jobDate(String(c.archived_at).slice(0,10))} — ${esc(c.archive_reason||'')}. It no longer appears in the pickers; its history is kept.</div>`:''}
     <div class="jtabs" id="crecTabs" style="margin-bottom:12px">${CREC_TABS.map(([k,l])=>`<button class="jtab ${CREC.tab===k?'on':''}" data-t="${k}" onclick="clTab('${k}')">${l}${clTabCount(k)}</button>`).join('')}</div>
@@ -11095,7 +11153,7 @@ function pagePersonRec(){
   setTimeout(pplAfter,30);
   return `<div class="sechead"><button class="btn-ghost" style="padding:4px 10px" onclick="go('engineers')">← Engineers</button>
       <div style="display:flex;gap:10px;align-items:center;margin-left:6px">${pplAvatar(w,40)}<div><h3 style="margin:0">${esc(w.full_name)}</h3><div class="muted" style="font-size:12px">${esc(s.trade||'')}${w.supplier_id&&w.worker_type!=='employed'?' · '+esc(pplSupplierName(w.supplier_id)):''}</div></div></div>
-      <span class="sub">${pplTypeChip(w.worker_type)} ${pplActive(w)?'':'<span class="chip grey">Left</span>'} ${r==='red'?'<span class="chip red">Expired card</span>':r==='amber'?'<span class="chip amber">Card expiring</span>':''}</span><span class="line"></span></div>
+      <span class="sub">${pplTypeChip(w.worker_type)} ${pplActive(w)?'':'<span class="chip grey">Left</span>'} ${r==='red'?'<span class="chip red">Expired card</span>':r==='amber'?'<span class="chip amber">Card expiring</span>':''}</span><span class="line"></span>${tdBtn('engineer',w.id,w.full_name)}</div>
     <div class="jtabs" id="precTabs" style="margin-bottom:12px">${PREC_TABS.filter(t=>(t[0]!=='rates'||jobCan('cost_rates.view')) && (t[0]!=='invoicing'||w.worker_type!=='employed'||w.supplier_id)).map(([k,l])=>`<button class="jtab ${PREC.tab===k?'on':''}" data-t="${k}" onclick="pplTab('${k}')">${l}${k==='cards'?` <span class="muted" style="font-weight:500">${pplCards(w.id).length||''}</span>`:''}</button>`).join('')}</div>
     <div id="precPane">${pplPaneHtml()}</div>`;
 }
@@ -12341,7 +12399,7 @@ function riskForm(id){
         <div class="fld"><label>&nbsp;</label><label style="display:flex;gap:7px;align-items:center;font-size:13px"><input type="checkbox" id="rk_share" style="width:auto" ${r.shared_with_client?'checked':''}> Show to the client</label></div></div>
       <div class="fld" id="rk_closew" style="display:${r.risk_status==='closed'?'':'none'}"><label>How was it closed? <span class="req">*</span></label><input id="rk_note" value="${esc(r.close_note||'')}"></div>
     </div>
-    <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn" id="rkSave" onclick="riskSave(${id?`'${id}'`:'null'})">${id?'Save':'Add risk'}</button></div>
+    <div class="modal-foot">${id?tdBtn('risk',id,'this risk'):''}<button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn" id="rkSave" onclick="riskSave(${id?`'${id}'`:'null'})">${id?'Save':'Add risk'}</button></div>
     <div class="savemsg" id="saveMsg" style="padding-bottom:14px"></div></div>`;
   document.body.appendChild(wrap);
 }
@@ -12735,7 +12793,7 @@ function pageSupRec(){
   try{ pane={details:supDetailsHtml, docs:supDocsHtml, pqq:supPqqHtml, pos:supPosHtml, invoices:supInvHtml, engineers:supEngHtml, bookings:supBookHtml, rates:supRatesHtml, timesheets:supTsHtml, ratings:supRatingsHtml, logins:supLoginsHtml}[SREC.tab](s,c); }catch(e){ pane=`<div class="card">Could not draw this tab: ${esc(e.message)}</div>`; }
   return `<div class="sechead"><button class="btn-ghost" style="padding:4px 10px" onclick="go('suppliers')">← Suppliers</button><h3 style="margin-left:6px">${esc(s.name)}</h3>
       <span class="sub">${esc(supTypeName(s.supplier_type))} · ${statusChip(s.archived_at?'Archived':s.status)} · ${supRagChip(c.rag)} ${pqqWarnChip(s)}</span><span class="line"></span>
-      ${s.archived_at?'':`<button class="edit-btn" onclick="enterSupplierPreview('${s.id}')">👁 View as supplier</button>`}
+      ${tdBtn('supplier',s.id,s.name)}${s.archived_at?'':`<button class="edit-btn" onclick="enterSupplierPreview('${s.id}')">👁 View as supplier</button>`}
       ${s.archived_at?(jobCan('records.restore')?`<button class="btn-ghost" onclick="supRestore()">Restore</button>`:''):`<button class="btn-ghost" style="color:var(--red)" onclick="supArchive()">Archive</button>`}</div>
     ${s.archived_at?`<div class="card" style="margin-bottom:12px"><b>Archived</b> — ${esc(s.archive_reason||'')}</div>`:''}
     <div class="jtabs" style="margin-bottom:12px">${tabs.map(([k,l])=>`<button class="jtab ${SREC.tab===k?'on':''}" onclick="supTab('${k}')">${l}</button>`).join('')}</div>${pane}`;
