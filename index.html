@@ -1779,13 +1779,17 @@ async function mrSave(){
 /* report pages: the engineer picks one of their jobs first (it sets the client) */
 const ENG_RPT_PAGES={callouts:'Call-out report',shifts:'Shift report',installs:'Install report'};
 function engRptGate(page){
+  return null;   // report pages work as before: client here, job on the report form
   if(PROFILE.role!=='engineer'||!ENG_RPT_PAGES[page]) return null;
   if(ENGCTX && CLIENT && CLIENT.id===ENGCTX.client) return null;
   if(MYJOBS===null){ myJobsLoad().then(()=>{ if(CURRENT===page) go(page); }); return emptyState('⏳','Loading your jobs…',''); }
   const jobs=(MYJOBS&&MYJOBS.jobs||[]).filter(j=>myJobBucket(j)!=='past');
   return `<div class="sechead"><h3>${esc(ENG_RPT_PAGES[page])}s</h3><span class="sub">Which job is this for?</span><span class="line"></span></div>
     ${jobs.length?jobs.map(j=>`<div class="card" style="margin-bottom:8px;cursor:pointer;display:flex;gap:10px;align-items:center" onclick="engPickJob('${j.id}','${page}')"><div style="flex:1"><b>${esc(j.job_ref)} · ${esc(j.title||'')}</b><div class="muted" style="font-size:12.5px">${esc(j.client)}${j.site?' · '+esc(j.site.name||''):''}</div></div><span class="muted">›</span></div>`).join('')
-      :emptyState('🧰','No current jobs','Reports are written against a job you’re on. Ask the office to add you to the job’s team.')}`;
+      :'<div class="muted" style="margin-bottom:10px">You’re not on any current jobs.</div>'}
+    <div class="card obform" style="margin-top:14px;border-style:dashed"><b>No job set up yet?</b> <span class="muted" style="font-size:12.5px">e.g. an emergency call-out. Choose the client – the report is flagged <b>Needs a job</b> for the office to link.</span>
+      <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><select id="eng_nojob_cli" style="width:auto;min-width:240px"><option value="">— choose the client —</option>${activeClients().map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
+      <button class="btn-ghost" onclick="engPickNoJob('${page}')">Continue</button></div></div>`;
 }
 async function engPickJob(jobId, page){
   const j=(MYJOBS.jobs||[]).find(x=>x.id===jobId); if(!j) return;
@@ -1794,10 +1798,19 @@ async function engPickJob(jobId, page){
   CLIENT=c; ENGCTX={job:j.id, client:c.id, ref:j.job_ref, title:j.title, clientName:c.name};
   await loadClientData(); go(page);
 }
-function engCtxBar(page){
-  if(PROFILE.role!=='engineer'||!ENG_RPT_PAGES[page]||!ENGCTX) return '';
-  return `<div class="card" style="margin-bottom:12px;padding:10px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="font-size:13px">Reporting for <b>${esc(ENGCTX.ref)}</b> · ${esc(ENGCTX.title||'')} · ${esc(ENGCTX.clientName)}</span><span style="flex:1"></span><button class="btn-ghost" style="padding:4px 10px" onclick="ENGCTX=null;go('${page}')">Change job</button></div>`;
+async function engPickNoJob(page){
+  const cid=val('eng_nojob_cli'); if(!cid) return alert('Choose the client first.');
+  const c=(CLIENTS||[]).find(x=>x.id===cid); if(!c) return;
+  CLIENT=c; ENGCTX={job:null, nojob:true, client:c.id, ref:'No job yet', title:'', clientName:c.name};
+  await loadClientData(); go(page);
 }
+function engCtxBar(page){
+  if(PROFILE.role!=='engineer'||!ENG_RPT_PAGES[page]) return '';
+  const list=activeClients();
+  return `<div class="card obform" style="margin-bottom:12px;padding:10px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="font-size:13px;font-weight:600">Client</span>
+    <select style="width:auto;min-width:240px" onchange="engSetClient(this.value,'${page}')">${list.map(c=>`<option value="${c.id}" ${CLIENT&&c.id===CLIENT.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>`;
+}
+async function engSetClient(id,page){ const c=(CLIENTS||[]).find(x=>x.id===id); if(!c) return; CLIENT=c; await loadClientData(); go(page); }
 
 /* ============ SETUP SCREEN (config not filled in yet) ============ */
 function renderSetup(){
@@ -11427,7 +11440,7 @@ function cjobsReload(){ CJOBS={client:null, list:null, loading:false}; }
 function rptEls(type){ return type==='install'?{eng:'ir_eng', site:'ir_site', name:null}:{eng:'f_engineer', site:'f_site', name:'f_sitename'}; }
 function rptBlockHtml(){ return `<div id="rptBox" class="card" style="padding:10px 12px;margin-bottom:12px;border-style:dashed"><div class="muted" style="font-size:12.5px">Loading this client’s jobs…</div></div>`; }
 async function rptInit(type, rec){
-  RPT.type=type; RPT.edit=rec&&rec.id?rec:null;
+  RPT.type=type; RPT.edit=rec&&rec.id?rec:null; RPT.autoNames=[];
   const box=el('rptBox'); if(!box||!CLIENT) return;
   try{
     if(RPT.client!==CLIENT.id || !RPT.jobs){ const r=await sb.rpc('report_jobs',{p_client:CLIENT.id}); RPT.jobs=r.error?[]:(r.data||[]); RPT.client=CLIENT.id; }
@@ -11451,15 +11464,30 @@ async function rptInit(type, rec){
     <div id="rptNone" class="note" style="display:${none&&!cur?'':'none'};font-size:12px">The report will be flagged <b>Needs a job</b> until the office links it.</div>
     ${hoursHtml}`;
   if(!RPT.edit) rptAddRow();
-  if(PROFILE.role==='engineer' && ENGCTX && !cur && el('f_job') && [...el('f_job').options].some(o=>o.value===ENGCTX.job)){ el('f_job').value=ENGCTX.job; try{ rptJobPicked(); }catch(e){} }
+  if(PROFILE.role==='engineer' && ENGCTX && !cur && el('f_job')){ const want=ENGCTX.nojob?'__none':ENGCTX.job;
+    if([...el('f_job').options].some(o=>o.value===want)){ el('f_job').value=want; try{ rptJobPicked(); }catch(e){} } }
 }
 function rptPerson(id){ const p=(RPT.people||[]).find(x=>x.id===id); return p?p.name:'—'; }
 function rptAddRow(wid, hrs){
   const w=el('rptHours'); if(!w) return;
   const d=document.createElement('div'); d.className='rh-row'; d.style.cssText='display:flex;gap:6px;margin-bottom:5px';
-  d.innerHTML=`<select class="rh_w" style="flex:2"><option value="">— person —</option>${(RPT.people||[]).map(p=>`<option value="${p.id}" ${p.id===wid?'selected':''}>${esc(p.name)}</option>`).join('')}</select>
-    <input class="rh_h" type="number" min="0" max="24" step="0.25" placeholder="Hours" style="flex:1" value="${hrs!=null?hrs:''}"><button type="button" class="crew-rm" title="Remove" onclick="this.closest('.rh-row').remove()">✕</button>`;
+  d.innerHTML=`<select class="rh_w" style="flex:2" onchange="rptSyncEngineers()"><option value="">— person —</option>${(RPT.people||[]).map(p=>`<option value="${p.id}" ${p.id===wid?'selected':''}>${esc(p.name)}</option>`).join('')}</select>
+    <input class="rh_h" type="number" min="0" max="24" step="0.25" placeholder="Hours" style="flex:1" value="${hrs!=null?hrs:''}"><button type="button" class="crew-rm" title="Remove" onclick="this.closest('.rh-row').remove();rptSyncEngineers()">✕</button>`;
   w.appendChild(d);
+  if(wid) rptSyncEngineers();
+}
+/* everyone with hours on the report goes into the Engineer(s) names automatically
+   (names typed in by hand – e.g. someone not on the list – are kept) */
+function rptSyncEngineers(){
+  if(!RPT || RPT.edit) return;
+  const base=rptEls(RPT.type).eng; if(!el(base+'_wrap') && !el(base)) return;
+  const fromHours=[...document.querySelectorAll('#rptHours .rh_w')].map(s=>s.value?rptPerson(s.value):'').filter(n=>n&&n!=='—');
+  const uniq=[...new Set(fromHours)];
+  const prevAuto=RPT.autoNames||[];
+  const typed=String(engMultiCollect(base)||'').split(',').map(x=>x.trim()).filter(Boolean).filter(n=>!prevAuto.includes(n)||uniq.includes(n));
+  const all=[...new Set([...uniq, ...typed.filter(n=>!uniq.includes(n))])];
+  RPT.autoNames=uniq;
+  if(all.length) engMultiSet(base, all.join(', '));
 }
 function rptJobPicked(){
   const v=val('f_job'), j=(RPT.jobs||[]).find(x=>x.id===v), E=rptEls(RPT.type);
@@ -11472,7 +11500,7 @@ function rptJobPicked(){
   const rows=[...document.querySelectorAll('#rptHours .rh-row')];
   if(rows.every(r=>!r.querySelector('.rh_w').value) && (j.team||[]).length){
     rows.forEach(r=>r.remove()); j.team.forEach(w=>rptAddRow(w,''));
-    if(!engMultiCollect(E.eng)) engMultiSet(E.eng, j.team.map(rptPerson).filter(n=>n!=='—').join(', '));
+    rptSyncEngineers();
   }
 }
 /* returns an error message, or null; fills the engineer names from the hours if empty */
