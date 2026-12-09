@@ -540,6 +540,8 @@ window.addEventListener('DOMContentLoaded', async ()=>{
   if(pqqTok){ renderPqqPublic(pqqTok); return; }
   const obTok=(new URLSearchParams(location.search).get('onboard')||'').trim();   // a client's details form
   if(obTok){ renderObPublic(obTok); return; }
+  const engTok=(new URLSearchParams(location.search).get('engform')||'').trim();   // an engineer's details form
+  if(engTok){ renderEngObPublic(engTok); return; }
   const {data:{session}} = await sb.auth.getSession();
   if(session){ SESSION=session; await startApp(); } else { renderLogin(); }
 });
@@ -1071,6 +1073,550 @@ function obClientHtml(){
       :`<div class="card muted">No answers yet${['sent','returned'].includes(p.status)?' – they haven’t started or saved the form.':'.'}</div>`}`;
 }
 
+/* ================= SELF-EMPLOYED ENGINEERS: POs, invoices, details form =================
+   • Engineer login → "My POs & invoices": tick PO lines, add expenses with receipts,
+     attach their invoice (or self-billing), give a reason if it's over the PO.
+   • Staff → Purchasing → "Engineer invoices": review the ones over the PO (project owner).
+   • Engineer record → "POs & invoices" and "Onboarding" tabs.
+   • ?engform=<code> → the engineer's details form (no login). */
+const EI_STATE={review:['With project owner','amber'],approved:['Approved','cyan'],disputed:['In dispute','red'],replaced:['Replaced','grey']};
+const EI_EXP=[['travel','Travel / fuel / parking'],['accommodation','Accommodation'],['materials','Materials'],['plant','Plant / tool hire'],['other','Other']];
+const EO_CARDS=['CSCS card','ECS / JIB card','IPAF','PASMA','CPCS / NPORS','SMSTS / SSSTS','First aid','18th Edition','Other'];
+const EO_INS=['Public liability',"Employers' liability",'Professional indemnity'];
+const EO_CIS=[['gross','Gross payment status'],['net20','Net – 20% deduction'],['net30','Net – 30% (not verified / not registered with CIS)'],['not_applicable','Not applicable']];
+const SB_VAT={none:'Not VAT registered (no VAT)',reverse_charge:'VAT registered – domestic reverse charge',standard:'VAT registered – standard 20% VAT'};
+async function epCall(body){
+  try{
+    const r=await sb.functions.invoke('engineer-portal',{body:{appUrl:location.origin+location.pathname,...body}});
+    if(r.error){ let d=null; try{ d=await r.error.context.json(); }catch(e){} return d&&d.message?d:{ok:false,message:'Could not reach the server: '+(r.error.message||String(r.error))}; }
+    return r.data||{ok:false,message:'No reply.'};
+  }catch(e){ return {ok:false,message:'Could not reach the server: '+(e.message||String(e))}; }
+}
+function eiChip(i){
+  if(i.status==='approved'){
+    const ps=i.payment_status;
+    if(ps==='paid') return `<span class="chip green">Paid</span>${i.paid_date?`<div class="muted" style="font-size:11px">${jobDate(i.paid_date)}</div>`:''}`;
+    if(ps==='part_paid') return '<span class="chip amber">Part paid</span>';
+    if(ps==='void') return '<span class="chip grey">Voided</span>';
+  }
+  const x=EI_STATE[i.status]||[i.status,'grey']; return `<span class="chip ${x[1]}">${esc(x[0])}</span>`;
+}
+function eiDueCell(i){
+  if(!['approved','review'].includes(i.status)||i.payment_status==='paid'||i.payment_status==='void') return i.payment_status==='paid'?'<span class="muted">—</span>':'<span class="muted">—</span>';
+  const late=i.due<ymd(new Date());
+  return `<span class="chip ${late?'red':'grey'}">${jobDate(i.due)}</span>${late?'<div style="font-size:11px;color:var(--red)">overdue</div>':''}`;
+}
+async function eiUpload(file, actionPrefix, extra){
+  const r=await epCall({action:actionPrefix,name:file.name,...(extra||{})});
+  if(!r.ok) throw new Error(r.message);
+  const u=await sb.storage.from('secure').uploadToSignedUrl(r.path, r.token, file, {contentType:file.type||undefined});
+  if(u.error) throw new Error(u.error.message);
+  return {path:r.path, name:file.name};
+}
+
+/* ======================= THE ENGINEER: My POs & invoices ======================= */
+let MYINV=null;
+async function myInvLoad(){ const r=await epCall({action:'me'}); MYINV=r.ok?r:{error:r.message}; if(CURRENT==='myinv') go('myinv'); }
+function pageMyInv(){
+  if(PROFILE.role!=='engineer') return emptyState('🔒','Engineers only','This page is for engineers’ own logins.');
+  if(MYINV===null){ myInvLoad(); return emptyState('⏳','Loading…',''); }
+  if(MYINV.error) return emptyState('⚠','Couldn’t load your invoices',esc(MYINV.error)+`<div style="margin-top:10px"><button class="btn-ghost" onclick="MYINV=null;go('myinv')">Try again</button></div>`);
+  if(!MYINV.linked) return `<div class="sechead"><h3>🧾 My POs &amp; invoices</h3><span class="line"></span></div><div class="card">Your login isn’t linked to your company in Mercury yet, so there are no POs to show.<div class="muted" style="margin-top:6px">If you’re self-employed and invoice Mercury, please ask the office to set up your profile.</div></div>`;
+  const s=MYINV.supplier, pos=MYINV.pos||[], invs=(MYINV.invoices||[]).filter(i=>i.status!=='replaced');
+  const cur=(pos[0]||{}).currency||'GBP';
+  const openPOs=pos.filter(p=>['open','part_invoiced'].includes(p.status));
+  const waiting=invs.filter(i=>i.status==='review'), disputed=invs.filter(i=>i.status==='disputed');
+  const toPay=invs.filter(i=>i.status==='approved'&&!['paid','void'].includes(i.payment_status)).reduce((a,i)=>a+i.net+i.vat,0);
+  const yr=String(new Date().getFullYear());
+  const paidYr=invs.filter(i=>i.payment_status==='paid'&&String(i.paid_date||'').startsWith(yr)).reduce((a,i)=>a+i.net+i.vat,0);
+  const poRows=pos.map(p=>`<tr><td><b>${esc(p.po_ref)}</b><div class="muted" style="font-size:11.5px">${esc(p.job_ref)} – ${esc(p.job_title)}</div></td><td>${statusChip(({open:'Open',part_invoiced:'Part invoiced',completed:'Completed'})[p.status]||p.status)}</td>
+      <td style="text-align:right">${jobMoney(p.total,p.currency)}</td><td style="text-align:right">${jobMoney(p.invoiced,p.currency)}${p.waiting?`<div class="muted" style="font-size:11px">+ ${jobMoney(p.waiting,p.currency)} waiting</div>`:''}</td>
+      <td style="text-align:right;${p.left<0?'color:var(--red)':''}"><b>${jobMoney(p.left,p.currency)}</b></td>
+      <td style="text-align:right">${p.status==='completed'&&p.left<=0?'<span class="muted" style="font-size:12px">Fully invoiced</span>':`<button class="btn" style="width:auto;padding:6px 12px" onclick="eiForm('${p.id}')">Submit invoice</button>`}</td></tr>`).join('');
+  const invRows=invs.map(i=>`<tr><td><b>${esc(i.invoice_no)}</b>${i.self_billed?' <span class="chip grey" title="Self-billed">SB</span>':''}<div class="muted" style="font-size:11.5px">${esc(i.po_ref)} · ${esc(i.job_ref)}</div></td>
+      <td>${jobDate(i.invoice_date)}</td><td style="text-align:right">${jobMoney(i.net+i.vat,i.currency)}</td><td>${eiChip(i)}${i.over_po?' <span class="chip amber" title="More than was left on the PO">Over PO</span>':''}</td><td>${eiDueCell(i)}</td>
+      <td style="font-size:12.5px;max-width:260px">${i.status==='disputed'&&i.review_note?`<b>Query:</b> ${esc(i.review_note)}`:i.status==='review'&&i.review_note?esc(i.review_note):''}</td>
+      <td style="text-align:right;white-space:nowrap">${(i.files||[]).map(f=>`<a href="#" title="${esc(f.name)}" onclick="event.preventDefault();eiOpenMine('${jss(f.path)}')">📄</a>`).join(' ')}
+        ${i.status==='disputed'?` <button class="btn-ghost" style="padding:4px 10px" onclick="eiForm('${i.po_id}','${i.id}')">Correct &amp; resubmit</button>`:''}</td></tr>`).join('');
+  return `<div class="sechead"><h3>🧾 My POs &amp; invoices</h3><span class="sub">${esc(s.name)} · paid ${esc(String(s.terms))} days from invoice date${s.selfBilling?' · self-billing on':''}</span><span class="line"></span><button class="btn-ghost" onclick="MYINV=null;go('myinv')">Refresh</button></div>
+    <div class="grid kpis" style="margin-bottom:14px">${kpi('','🧾','Open POs',openPOs.length)}${kpi('','⏳','With project owner',waiting.length)}${kpi(disputed.length?'warn':'','❓','In dispute',disputed.length)}${kpi('','💷','Due to be paid',jobMoney(toPay,cur))}${kpi('','✅','Paid this year',jobMoney(paidYr,cur))}</div>
+    ${disputed.length?`<div class="card" style="margin-bottom:12px;border-left:3px solid var(--red)"><b>${disputed.length} invoice${disputed.length===1?' has':'s have'} a query.</b> See the reason below, then use <b>Correct &amp; resubmit</b>.</div>`:''}
+    <div class="card" style="margin-bottom:14px;overflow-x:auto"><h4 style="margin:0 0 8px">My purchase orders</h4>${pos.length?`<table class="tbl"><thead><tr><th>PO</th><th>Status</th><th style="text-align:right">PO value</th><th style="text-align:right">Invoiced</th><th style="text-align:right">Left</th><th></th></tr></thead><tbody>${poRows}</tbody></table>`:'<div class="muted">No POs yet. They appear here as soon as the office raises one for you.</div>'}</div>
+    <div class="card" style="overflow-x:auto"><h4 style="margin:0 0 8px">My invoices</h4>${invs.length?`<table class="tbl"><thead><tr><th>Invoice</th><th>Date</th><th style="text-align:right">Total</th><th>Status</th><th>Payment due</th><th>Notes</th><th></th></tr></thead><tbody>${invRows}</tbody></table>`:'<div class="muted">No invoices submitted yet.</div>'}
+      <div class="muted" style="font-size:12px;margin-top:8px">Invoices within what’s left on the PO are approved straight away. Ones that are more than the PO go to the project owner first. “Paid” comes from Mercury’s accounts.</div></div>`;
+}
+async function eiOpenMine(path){ const w=window.open('','_blank'); const r=await epCall({action:'myFile',path}); if(!r.ok){ if(w) w.close(); return alert(r.message); } if(w) w.location=r.url; else window.open(r.url,'_blank'); }
+let EIF=null;
+function eiForm(poId, replacesId){
+  const p=(MYINV.pos||[]).find(x=>x.id===poId); if(!p) return;
+  const old=replacesId?(MYINV.invoices||[]).find(x=>x.id===replacesId):null;
+  EIF={po:p, old, exp:(old&&old.expenses||[]).map(x=>({...x})), mode:old&&old.self_billed?'sb':'own'};
+  const s=MYINV.supplier, cur=p.currency;
+  const amt=id=>{ const l=old&&(old.lines||[]).find(x=>x.po_line_id===id); return l?l.amount:''; };
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
+  wrap.innerHTML=`<div class="modal" style="max-width:860px;width:96vw"><div class="modal-h"><h3>${old?'Correct &amp; resubmit '+esc(old.invoice_no):'Submit an invoice'} · ${esc(p.po_ref)}</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b obform" style="max-width:none;padding:18px 22px">
+      <div class="muted" style="font-size:12.5px;margin-bottom:10px">${esc(p.job_ref)} – ${esc(p.job_title)} · PO value ${jobMoney(p.total,cur)} · left to invoice <b>${jobMoney(p.left+(old&&old.status==='review'?old.net:0),cur)}</b></div>
+      ${old&&old.review_note?`<div class="card" style="margin-bottom:10px;border-left:3px solid var(--red);font-size:13px"><b>Query from Mercury:</b> ${esc(old.review_note)}</div>`:''}
+      ${s.selfBilling?`<div class="fld"><label>How are you invoicing?</label><div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13.5px">
+          <label style="display:flex;gap:6px;align-items:center;font-weight:400"><input type="radio" name="ei_mode" value="own" ${EIF.mode==='own'?'checked':''} style="width:auto" onchange="eiMode(this.value)"> My own invoice (attach it)</label>
+          <label style="display:flex;gap:6px;align-items:center;font-weight:400"><input type="radio" name="ei_mode" value="sb" ${EIF.mode==='sb'?'checked':''} style="width:auto" onchange="eiMode(this.value)"> Self-billing – Mercury creates the invoice for me</label></div></div>`:''}
+      <div class="frow" id="ei_ownrow"><div class="fld"><label>Your invoice number <span class="req">*</span></label><input id="ei_no" value="${esc(old&&!old.self_billed?old.invoice_no:'')}"></div>
+        <div class="fld"><label>Invoice date <span class="req">*</span></label><input id="ei_date" type="date" value="${esc(old?old.invoice_date:ymd(new Date()))}"></div>
+        <div class="fld"><label>Your invoice (PDF or photo) ${old?'':'<span class="req">*</span>'}</label><input id="ei_file" type="file" accept="application/pdf,image/*">${old&&(old.files||[]).some(f=>f.kind==='invoice')?'<div class="muted" style="font-size:11.5px">Leave empty to keep the one you sent before.</div>':''}</div></div>
+      <div id="ei_sbnote" class="muted" style="font-size:12.5px;margin-bottom:8px;display:none">Mercury will number and date the invoice and send you a PDF copy. VAT: ${esc(SB_VAT[s.vat]||SB_VAT.none)}.</div>
+      <b>What you’re invoicing on this PO</b> <span class="muted" style="font-size:12px">(${esc(cur)}, excluding VAT)</span>
+      <div style="overflow-x:auto;margin-top:6px"><table class="tbl"><thead><tr><th></th><th>PO line</th><th style="text-align:right">Ordered</th><th style="text-align:right">Invoiced</th><th style="text-align:right">Left</th><th>This invoice</th></tr></thead><tbody>
+        ${p.lines.map(l=>`<tr><td><input type="checkbox" class="ei-tick" data-line="${l.id}" ${amt(l.id)!==''?'checked':''} style="width:auto" onchange="eiTick(this,${Math.max(l.left,0)})"></td><td>${esc(l.description)}</td>
+          <td style="text-align:right">${jobMoney(l.line_total,cur)}</td><td style="text-align:right">${jobMoney(l.invoiced+l.waiting,cur)}</td><td style="text-align:right;${l.left<0?'color:var(--red)':''}">${jobMoney(l.left,cur)}</td>
+          <td><input type="number" step="0.01" min="0" class="ei-amt" data-line="${l.id}" value="${amt(l.id)}" style="width:120px" oninput="eiTotals()"></td></tr>`).join('')}</tbody></table></div>
+      <div style="display:flex;align-items:center;gap:10px;margin:12px 0 6px"><b style="flex:1">Expenses</b><button class="btn-ghost" style="padding:4px 10px" onclick="eiAddExp()">＋ Add expense</button></div>
+      <div id="ei_exp"></div>
+      <div class="frow" style="margin-top:10px"><div class="fld"><label>Net</label><input id="ei_net" disabled></div><div class="fld"><label>VAT</label><input id="ei_vat" type="number" step="0.01" min="0" value="${old?old.vat:''}" oninput="eiTotals()"></div><div class="fld"><label>Total</label><input id="ei_tot" disabled></div></div>
+      <div id="ei_over" style="display:none" class="card"><div style="color:var(--red);font-weight:600;margin-bottom:6px" id="ei_overtxt"></div>
+        <div class="fld" style="margin:0"><label>Why is it more than the PO? <span class="req">*</span></label><textarea id="ei_reason" rows="3" placeholder="e.g. Extra day on site agreed with the site manager on 4 Dec">${esc(old&&old.over_reason||'')}</textarea>
+        <div class="muted" style="font-size:11.5px;margin-top:3px">It will go to the project owner to approve before it’s processed.</div></div></div>
+      <div class="fld"><label>Note for Mercury (optional)</label><input id="ei_note"></div>
+    </div>
+    <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn" id="eiGo" style="width:auto" onclick="eiSubmit()">Submit invoice</button></div><div class="savemsg" id="saveMsg" style="padding:0 18px 14px"></div></div>`;
+  document.body.appendChild(wrap);
+  eiExpDraw(); eiMode(EIF.mode); eiTotals();
+}
+function eiMode(m){ EIF.mode=m; const own=m!=='sb'; ['ei_ownrow'].forEach(id=>{ const e=el(id); if(e) e.style.display=own?'':'none'; }); const n=el('ei_sbnote'); if(n) n.style.display=own?'none':''; const v=el('ei_vat'); if(v){ v.disabled=!own; } eiTotals(); }
+function eiTick(cb,left){ const i=document.querySelector(`.ei-amt[data-line="${cb.dataset.line}"]`); if(!i) return; if(cb.checked&&!i.value) i.value=left?left.toFixed(2):''; if(!cb.checked) i.value=''; eiTotals(); }
+function eiAddExp(){ eiExpRead(); EIF.exp.push({category:'travel',description:'',amount:'',receipt:null}); eiExpDraw(); }
+function eiExpRead(){ (EIF.exp||[]).forEach((x,k)=>{ const g=id=>el(id+k); if(g('eix_c')){ x.category=g('eix_c').value; x.description=g('eix_d').value; x.amount=g('eix_a').value; } }); }
+function eiExpDraw(){
+  const box=el('ei_exp'); if(!box) return;
+  box.innerHTML=EIF.exp.length?`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Type</th><th>Description</th><th>Amount (net)</th><th>Receipt <span class="req">*</span></th><th></th></tr></thead><tbody>${EIF.exp.map((x,k)=>`<tr>
+      <td><select id="eix_c${k}" style="width:auto">${EI_EXP.map(o=>`<option value="${o[0]}" ${o[0]===x.category?'selected':''}>${esc(o[1])}</option>`).join('')}</select></td>
+      <td><input id="eix_d${k}" value="${esc(x.description||'')}" placeholder="e.g. Fuel, Leeds visit"></td><td><input id="eix_a${k}" type="number" step="0.01" min="0" value="${esc(x.amount||'')}" style="width:110px" oninput="eiTotals()"></td>
+      <td>${x.receipt?`📄 ${esc(x.receipt.name)} `:''}<input id="eix_f${k}" type="file" accept="application/pdf,image/*" style="width:180px"></td>
+      <td><button class="btn-ghost" style="padding:3px 8px;color:var(--red)" onclick="eiExpRead();EIF.exp.splice(${k},1);eiExpDraw();eiTotals()">✕</button></td></tr>`).join('')}</tbody></table></div>`
+    :'<div class="muted" style="font-size:12.5px">No expenses. Add any travel, accommodation or materials you paid for, with the receipt.</div>';
+}
+function eiNumbers(){
+  let net=0; document.querySelectorAll('.ei-amt').forEach(i=>net+=Number(i.value||0));
+  EIF.exp.forEach((x,k)=>{ const a=el('eix_a'+k); net+=Number(a?a.value||0:x.amount||0); });
+  net=Math.round(net*100)/100;
+  const s=MYINV.supplier; let vat;
+  if(EIF.mode==='sb') vat=s.vat==='standard'?Math.round(net*20)/100:0; else vat=Number((el('ei_vat')||{}).value||0);
+  const left=EIF.po.left+(EIF.old&&EIF.old.status==='review'?EIF.old.net:0);
+  return {net, vat:Math.round(vat*100)/100, left};
+}
+function eiTotals(){
+  if(!EIF) return; const cur=EIF.po.currency, n=eiNumbers();
+  if(el('ei_net')) el('ei_net').value=jobMoney(n.net,cur);
+  if(EIF.mode==='sb'&&el('ei_vat')) el('ei_vat').value=n.vat.toFixed(2);
+  if(el('ei_tot')) el('ei_tot').value=jobMoney(n.net+n.vat,cur);
+  const over=n.net>n.left+0.005, box=el('ei_over');
+  if(box){ box.style.display=over?'':'none'; el('ei_overtxt').textContent=`This is ${jobMoney(n.net-Math.max(n.left,0),cur)} more than what’s left on the PO (${jobMoney(Math.max(n.left,0),cur)}).`; }
+}
+async function eiSubmit(){
+  eiExpRead();
+  const s=MYINV.supplier, p=EIF.po, old=EIF.old, sb_=EIF.mode==='sb', n=eiNumbers();
+  const lines=[...document.querySelectorAll('.ei-amt')].map(i=>({po_line_id:i.dataset.line, amount:Number(i.value||0)})).filter(l=>l.amount>0);
+  if(!lines.length && !EIF.exp.some(x=>Number(x.amount)>0)) return msg('Tick at least one PO line (or add an expense) and enter the amount.','err');
+  const no=val('ei_no'), date=val('ei_date');
+  if(!sb_ && !no) return msg('Enter your invoice number.','err');
+  if(!sb_ && !date) return msg('Enter the invoice date.','err');
+  const f=(el('ei_file')||{}).files?el('ei_file').files[0]:null;
+  const keepInv=old?(old.files||[]).filter(x=>x.kind==='invoice'):[];
+  if(!sb_ && !f && !keepInv.length) return msg('Attach your invoice (PDF or photo).','err');
+  if(n.net>n.left+0.005 && !val('ei_reason')) { el('ei_reason').focus(); return msg('Please say why the invoice is more than the PO.','err'); }
+  for(let k=0;k<EIF.exp.length;k++){ const x=EIF.exp[k]; if(Number(x.amount)>0 && !x.receipt && !(el('eix_f'+k).files||[])[0]) return msg(`Attach the receipt for expense ${k+1}.`,'err'); }
+  const big=[f,...EIF.exp.map((x,k)=>(el('eix_f'+k).files||[])[0])].filter(Boolean).find(x=>x.size>15*1024*1024);
+  if(big) return msg(`${big.name} is bigger than 15 MB.`,'err');
+  const btn=el('eiGo'); btn.disabled=true;
+  try{
+    const files=[];
+    if(!sb_){ if(f){ msg('Uploading your invoice…'); const u=await eiUpload(f,'uploadUrl'); files.push({...u,kind:'invoice'}); } else files.push(...keepInv); }
+    const expenses=[];
+    for(let k=0;k<EIF.exp.length;k++){ const x=EIF.exp[k]; if(!(Number(x.amount)>0)) continue;
+      const fi=(el('eix_f'+k).files||[])[0]; let rc=x.receipt;
+      if(fi){ msg('Uploading receipt '+(k+1)+'…'); rc=await eiUpload(fi,'uploadUrl'); }
+      expenses.push({category:x.category, description:x.description, amount:Number(x.amount), receipt:rc}); }
+    msg('Submitting…');
+    const r=await epCall({action:'submit', po_id:p.id, invoice_no:sb_?'':no, invoice_date:sb_?ymd(new Date()):date, lines, expenses, files,
+      vat_amount:sb_?null:Number(val('ei_vat')||0), over_reason:val('ei_reason'), note:val('ei_note'), self_bill:sb_, replaces_id:old?old.id:null});
+    if(!r.ok){ btn.disabled=false; return msg(r.message,'err'); }
+    if(sb_){ msg('Making your invoice PDF…'); try{ await eiSelfBillPdf(r, p, lines, expenses, n); }catch(e){ alert('Your invoice was submitted, but its PDF copy couldn’t be made: '+(e.message||e)); } }
+    closeForm(); alert(r.message||'Submitted.'); MYINV=null; go('myinv');
+  }catch(e){ btn.disabled=false; msg(e.message||String(e),'err'); }
+}
+/* self-billing: the invoice PDF, made here and kept with the invoice */
+async function eiSelfBillPdf(r, p, lines, expenses, n){
+  if(!window.jspdf) throw new Error('PDF tool not loaded');
+  const s=MYINV.supplier, cur=p.currency, {jsPDF}=window.jspdf, doc=new jsPDF({unit:'pt',format:'a4'});
+  const L=48; let y=60; const W=doc.internal.pageSize.getWidth();
+  doc.setFontSize(18); doc.text('SELF-BILLING INVOICE',L,y); y+=26;
+  doc.setFontSize(10);
+  const kv=(k,v)=>{ doc.setFont(undefined,'bold'); doc.text(k,L,y); doc.setFont(undefined,'normal'); doc.text(String(v||''),L+130,y); y+=15; };
+  kv('Invoice number',r.invoice_no); kv('Invoice date',jobDate(ymd(new Date()))); kv('Purchase order',p.po_ref); kv('Job',`${p.job_ref} – ${p.job_title}`.slice(0,70));
+  y+=8; doc.setFont(undefined,'bold'); doc.text('Supplier',L,y); doc.text('Customer',W/2,y); doc.setFont(undefined,'normal'); y+=14;
+  const sup=[s.name,...String(s.address||'').split(/\n|,\s*/).filter(Boolean).slice(0,4),s.vatNo?'VAT no. '+s.vatNo:''].filter(Boolean);
+  const cus=['Mercury Automated Solutions'];
+  for(let k=0;k<Math.max(sup.length,cus.length);k++){ if(sup[k]) doc.text(sup[k],L,y); if(cus[k]) doc.text(cus[k],W/2,y); y+=13; }
+  y+=12; doc.setFont(undefined,'bold'); doc.text('Description',L,y); doc.text('Amount',W-L,y,{align:'right'}); doc.setFont(undefined,'normal'); y+=6; doc.line(L,y,W-L,y); y+=14;
+  const row=(d,a)=>{ const t=doc.splitTextToSize(d,W-2*L-90); doc.text(t,L,y); doc.text(jobMoney(a,cur),W-L,y,{align:'right'}); y+=13*t.length+3; };
+  lines.forEach(l=>{ const pl=p.lines.find(x=>x.id===l.po_line_id)||{}; row(pl.description||'PO line',l.amount); });
+  expenses.forEach(x=>row(`Expense – ${(EI_EXP.find(e=>e[0]===x.category)||['',''])[1]}${x.description?': '+x.description:''}`,x.amount));
+  y+=4; doc.line(L,y,W-L,y); y+=16;
+  const tot=(k,v)=>{ doc.text(k,W-L-150,y); doc.text(jobMoney(v,cur),W-L,y,{align:'right'}); y+=15; };
+  tot('Net',n.net); tot(s.vat==='standard'?'VAT 20%':'VAT',n.vat); doc.setFont(undefined,'bold'); tot('Total',n.net+n.vat); doc.setFont(undefined,'normal');
+  y+=10; doc.setFontSize(8.5);
+  const notes=[`This is a self-billed invoice issued by Mercury Automated Solutions on behalf of ${s.name} under a self-billing agreement.`,
+    s.vat==='standard'?'The VAT shown is your output tax due to HMRC.':s.vat==='reverse_charge'?'Reverse charge: customer to account to HMRC for the VAT (domestic reverse charge for building and construction services).':'The supplier is not VAT registered, so no VAT is charged.',
+    `Payment terms: ${s.terms} days from the invoice date.`];
+  notes.forEach(t=>{ const tl=doc.splitTextToSize(t,W-2*L); doc.text(tl,L,y); y+=11*tl.length+3; });
+  const blob=doc.output('blob'), file=new File([blob],`${r.invoice_no}.pdf`,{type:'application/pdf'});
+  const u=await eiUpload(file,'uploadUrl');
+  const a=await epCall({action:'attachPdf',id:r.id,path:u.path,name:file.name});
+  if(!a.ok) throw new Error(a.message);
+  try{ doc.save(`${r.invoice_no}.pdf`); }catch(e){}
+}
+
+/* ======================= STAFF: Engineer invoices ======================= */
+let ENGINV=null, ENGINV_F={tab:'review', mine:false};
+async function engInvLoad(){
+  try{
+    const r=await sb.from('engineer_invoices').select('*').order('submitted_at',{ascending:false}).limit(1000);
+    if(r.error) throw r.error;
+    const rows=r.data||[];
+    const poIds=[...new Set(rows.map(x=>x.po_id))], siIds=rows.map(x=>x.supplier_invoice_id).filter(Boolean), wIds=[...new Set(rows.map(x=>x.worker_id).filter(Boolean))];
+    const [po,si,wk]=await Promise.all([
+      poIds.length?sb.from('purchase_orders').select('id,po_ref,job_id,total,invoiced').in('id',poIds):{data:[]},
+      siIds.length?sb.from('supplier_invoices').select('id,payment_status,paid_date,status').in('id',siIds):{data:[]},
+      wIds.length?sb.from('workers').select('id,full_name').in('id',wIds):{data:[]}]);
+    if(JOBREG===null && jobCan('jobs.view')) await loadJobRegister();
+    ENGINV=rows.map(x=>{ const p=(po.data||[]).find(y=>y.id===x.po_id)||{}, s=(si.data||[]).find(y=>y.id===x.supplier_invoice_id)||{}, sup=(SUPPLIERS||[]).find(y=>y.id===x.supplier_id)||{};
+      const j=(JOBREG||[]).find(y=>y.id===(x.job_id||p.job_id))||{};
+      const terms=sup.payment_terms_days??30;
+      return {...x, net:Number(x.net_amount), vat:Number(x.vat_amount), po_ref:p.po_ref||'', job_ref:j.job_ref||'', job_title:j.title||'', job_manager:j.job_manager||null,
+        supplier_name:sup.name||'', engineer:((wk.data||[]).find(y=>y.id===x.worker_id)||{}).full_name||sup.name||'',
+        payment_status:s.status==='void'?'void':(s.payment_status||null), paid_date:s.paid_date||null, terms, due:eiAddDays(x.invoice_date,terms)}; });
+  }catch(e){ ENGINV={error:e.message||String(e)}; }
+  eiBadge();
+  if(CURRENT==='enginv') go('enginv');
+  if(CURRENT==='personrec' && PREC.tab==='invoicing'){ const pn=el('precPane'); if(pn) pn.innerHTML=pplPaneHtml(); }
+}
+function eiAddDays(d,n){ const x=new Date(String(d)+'T00:00:00Z'); x.setUTCDate(x.getUTCDate()+Number(n||0)); return x.toISOString().slice(0,10); }
+function eiCanReview(i){ return i.status==='review' && (i.reviewer_id===PROFILE.id || i.job_manager===PROFILE.id || jobCan('eng_invoices.approve')); }
+function eiForMe(i){ return i.status==='review' && (i.reviewer_id===PROFILE.id || i.job_manager===PROFILE.id || (!i.reviewer_id && jobCan('eng_invoices.approve'))); }
+function eiBadge(){
+  const n=Array.isArray(ENGINV)?ENGINV.filter(eiForMe).length:0;
+  const b=document.querySelector('.nav-btn[data-page="enginv"]'); if(!b) return;
+  let s=b.querySelector('.nav-badge'); if(n){ if(!s){ s=document.createElement('span'); s.className='nav-badge'; b.appendChild(s); } s.textContent=n; } else if(s) s.remove();
+}
+function pageEngInv(){
+  if(PROFILE.role!=='admin') return emptyState('🔒','Mercury staff only','');
+  if(ENGINV===null){ engInvLoad(); return emptyState('⏳','Loading…',''); }
+  if(ENGINV.error) return emptyState('⚠','Couldn’t load engineer invoices',esc(ENGINV.error)+'<div class="muted" style="margin-top:6px">Has 22-engineer-invoicing.sql been run?</div>');
+  const all=ENGINV.filter(i=>i.status!=='replaced'), f=ENGINV_F;
+  const tabs=[['review','To review',all.filter(i=>i.status==='review').length],['disputed','In dispute',all.filter(i=>i.status==='disputed').length],['unpaid','Approved – unpaid',all.filter(i=>i.status==='approved'&&!['paid','void'].includes(i.payment_status)).length],['all','All',all.length]];
+  let rows=all.filter(i=>f.tab==='all'||(f.tab==='unpaid'?(i.status==='approved'&&!['paid','void'].includes(i.payment_status)):i.status===f.tab));
+  if(f.tab==='review'&&f.mine) rows=rows.filter(eiForMe);
+  const tr=rows.map(i=>`<tr style="cursor:pointer" onclick="eiView('${i.id}')"><td style="font-size:12.5px">${jobDate(String(i.submitted_at).slice(0,10))}</td><td><b>${esc(i.engineer)}</b>${i.engineer!==i.supplier_name?`<div class="muted" style="font-size:11.5px">${esc(i.supplier_name)}</div>`:''}</td>
+      <td>${esc(i.invoice_no)}${i.self_billed?' <span class="chip grey">SB</span>':''}</td><td>${esc(i.po_ref)}<div class="muted" style="font-size:11.5px">${esc(i.job_ref)}</div></td>
+      <td style="text-align:right">${jobMoney(i.net+i.vat,i.currency)}</td><td>${eiChip(i)}${i.over_po?' <span class="chip amber">Over PO</span>':''}${eiForMe(i)?' <span class="chip cyan">For you</span>':''}</td><td>${eiDueCell(i)}</td></tr>`).join('');
+  return `<div class="sechead"><h3>🧾 Engineer invoices</h3><span class="sub">Submitted by self-employed engineers from their logins · ones over the PO wait here for the project owner</span><span class="line"></span><button class="btn-ghost" onclick="ENGINV=null;go('enginv')">Refresh</button></div>
+    <div class="jtabs" style="margin-bottom:10px">${tabs.map(t=>`<button class="jtab ${f.tab===t[0]?'on':''}" onclick="ENGINV_F.tab='${t[0]}';go('enginv')">${t[1]} <span class="muted" style="font-weight:500">${t[2]||''}</span></button>`).join('')}
+      ${f.tab==='review'?`<label style="display:flex;gap:6px;align-items:center;font-size:12.5px;margin-left:10px"><input type="checkbox" style="width:auto" ${f.mine?'checked':''} onchange="ENGINV_F.mine=this.checked;go('enginv')"> Only ones for me</label>`:''}</div>
+    <div class="card" style="overflow-x:auto">${rows.length?`<table class="tbl"><thead><tr><th>Submitted</th><th>Engineer</th><th>Invoice</th><th>PO / job</th><th style="text-align:right">Total</th><th>Status</th><th>Payment due</th></tr></thead><tbody>${tr}</tbody></table>`:'<div class="muted">Nothing here.</div>'}</div>`;
+}
+function eiView(id){
+  const i=(ENGINV||[]).find(x=>x.id===id); if(!i) return;
+  const cur=i.currency, can=eiCanReview(i);
+  const fl=f=>`<a href="#" onclick="event.preventDefault();eiOpenStaff('${jss(f.path)}')">📄 ${esc(f.name)}</a>`;
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
+  wrap.innerHTML=`<div class="modal" style="max-width:780px"><div class="modal-h"><h3>Invoice ${esc(i.invoice_no)} · ${esc(i.engineer)}</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b">
+      <div style="font-size:13px;margin-bottom:10px">${eiChip(i)} ${i.over_po?'<span class="chip amber">Over PO</span>':''} · ${esc(i.po_ref)} · ${esc(i.job_ref)} – ${esc(i.job_title)} · project owner ${esc(qOwnerName(i.job_manager))}</div>
+      <table class="tbl"><tbody><tr><td class="muted">Invoice date</td><td>${jobDate(i.invoice_date)}${i.self_billed?' (self-billed)':''}</td></tr><tr><td class="muted">Submitted</td><td>${jobDate(String(i.submitted_at).slice(0,10))}</td></tr>
+        <tr><td class="muted">Left on the PO when submitted</td><td>${jobMoney(i.po_left,cur)}</td></tr><tr><td class="muted">Payment due</td><td>${jobDate(i.due)} (${esc(String(i.terms))} days)</td></tr></tbody></table>
+      ${i.over_po?`<div class="card" style="margin:10px 0;border-left:3px solid var(--amber)"><b>Why it’s over the PO:</b><div style="white-space:pre-wrap;margin-top:4px">${esc(i.over_reason||'')}</div></div>`:''}
+      <table class="tbl" style="margin-top:8px"><thead><tr><th>Item</th><th>Code</th><th style="text-align:right">Amount</th></tr></thead><tbody>
+        ${(i.lines||[]).map(l=>`<tr><td>${esc(l.description)}</td><td>${esc(l.cost_code||'')}</td><td style="text-align:right">${jobMoney(l.amount,cur)}</td></tr>`).join('')}
+        ${(i.expenses||[]).map(x=>`<tr><td>Expense – ${esc(x.description)} ${x.receipt?fl(x.receipt):''}</td><td>${esc(x.cost_code||'')}</td><td style="text-align:right">${jobMoney(x.amount,cur)}</td></tr>`).join('')}
+        <tr><td colspan="2" style="text-align:right">Net</td><td style="text-align:right">${jobMoney(i.net,cur)}</td></tr><tr><td colspan="2" style="text-align:right">VAT</td><td style="text-align:right">${jobMoney(i.vat,cur)}</td></tr>
+        <tr><td colspan="2" style="text-align:right"><b>Total</b></td><td style="text-align:right"><b>${jobMoney(i.net+i.vat,cur)}</b></td></tr></tbody></table>
+      <div style="margin-top:8px;font-size:13px"><b>Files:</b> ${(i.files||[]).map(fl).join(' · ')||'<span class="muted">none</span>'}</div>
+      ${i.note?`<div style="margin-top:6px;font-size:13px"><b>Their note:</b> ${esc(i.note)}</div>`:''}
+      ${i.review_note?`<div style="margin-top:6px;font-size:13px"><b>${i.status==='disputed'?'Query sent':'Review note'}:</b> ${esc(i.review_note)}</div>`:''}
+      ${can?`<div class="fld" style="margin-top:12px"><label>Note (required to dispute)</label><textarea id="eiv_note" rows="2" placeholder="Approve: optional note · Dispute: tell the engineer what’s wrong"></textarea></div>`:''}
+      ${i.status==='review'&&!can?'<div class="muted" style="font-size:12.5px;margin-top:10px">Only the project owner (or Directors, System Admin and Accounts) can approve or dispute this.</div>':''}
+    </div>
+    <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Close</button>${can?`<button class="btn-ghost" style="color:var(--red)" id="eivDis" onclick="eiDecide('${i.id}','dispute')">Dispute</button><button class="btn" id="eivOk" style="width:auto" onclick="eiDecide('${i.id}','approve')">✓ Approve</button>`:''}</div>
+    <div class="savemsg" id="saveMsg" style="padding:0 18px 14px"></div></div>`;
+  document.body.appendChild(wrap);
+}
+async function eiOpenStaff(path){ const w=window.open('','_blank'); const r=await epCall({action:'file',path}); if(!r.ok){ if(w) w.close(); return alert(r.message); } if(w) w.location=r.url; else window.open(r.url,'_blank'); }
+async function eiDecide(id, what){
+  const note=val('eiv_note');
+  if(what==='dispute' && !note) return msg('Say what’s wrong – the engineer sees this.','err');
+  if(what==='approve' && !confirm('Approve this invoice? It will be recorded against the PO and sent to Xero.')) return;
+  ['eivDis','eivOk'].forEach(x=>{ if(el(x)) el(x).disabled=true; }); msg(what==='approve'?'Approving…':'Sending the query…');
+  const r=await epCall({action:what, id, note, reason:note});
+  if(!r.ok){ ['eivDis','eivOk'].forEach(x=>{ if(el(x)) el(x).disabled=false; }); return msg(r.message,'err'); }
+  closeForm(); alert(r.message); ENGINV=null; PINV=null; engInvLoad();
+}
+
+/* ======================= Engineer record: POs & invoices tab ======================= */
+let PINV=null;
+async function pinvLoad(sid){
+  PINV={sid, pos:null};
+  const r=await sb.from('purchase_orders').select('id,po_ref,status,total,invoiced,job_id,currency').eq('supplier_id',sid).neq('status','draft').order('created_at',{ascending:false});
+  PINV.pos=r.data||[];
+  if(ENGINV===null) await engInvLoad();
+  if(CURRENT==='personrec' && PREC.tab==='invoicing'){ const pn=el('precPane'); if(pn) pn.innerHTML=pplPaneHtml(); }
+}
+function pplInvHtml(){
+  const w=pplRec(); if(!w) return '';
+  const canEdit=jobCan('cost_rates.edit')||jobCan('eng_invoices.approve');
+  if(!w.supplier_id){
+    return `<div class="card"><h4 style="margin:0 0 6px">POs &amp; invoices</h4><div class="muted" style="font-size:13px">${esc(w.full_name)} isn’t linked to a supplier record, so you can’t raise POs for them yet.</div>
+      ${w.worker_type==='self_employed'||w.worker_type==='unclassified'?(canEdit?`<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn" style="width:auto" onclick="pinvMakeSupplier()">＋ Create a supplier record for them</button><span class="muted" style="font-size:12px;align-self:center">or choose an existing one under Details → “Invoiced by”.</span></div>`:'<div class="muted" style="font-size:12px;margin-top:8px">Directors, System Admin, Leadership Team and Accounts can link them.</div>')
+        :'<div class="muted" style="font-size:12px;margin-top:8px">Set their type to <b>Self-employed</b> on the Details tab first.</div>'}
+      <div class="muted" style="font-size:12px;margin-top:10px">Tip: sending them the <b>Onboarding</b> details form as self-employed also creates and links their supplier record when you approve it.</div></div>`;
+  }
+  const s=(SUPPLIERS||[]).find(x=>x.id===w.supplier_id)||{};
+  if(!PINV||PINV.sid!==w.supplier_id){ pinvLoad(w.supplier_id); return '<div class="card">Loading…</div>'; }
+  if(PINV.pos===null||ENGINV===null) return '<div class="card">Loading…</div>';
+  const invs=(Array.isArray(ENGINV)?ENGINV:[]).filter(i=>i.supplier_id===w.supplier_id&&i.status!=='replaced');
+  const cur=s.default_currency||'GBP';
+  const toPay=invs.filter(i=>i.status==='approved'&&!['paid','void'].includes(i.payment_status)).reduce((a,i)=>a+i.net+i.vat,0);
+  return `<div class="row2"><div class="card"><h4 style="margin:0 0 8px">Company &amp; payment</h4>
+      <div style="font-size:13px;margin-bottom:10px">Invoices as <a href="#" onclick="event.preventDefault();openSupplierRecord('${s.id}')"><b>${esc(s.name||'supplier')}</b></a> · raise their POs against this supplier.</div>
+      <div class="frow"><div class="fld"><label>Payment terms (days)</label><input type="number" min="0" max="365" id="pi_terms" value="${s.payment_terms_days??''}" placeholder="30" ${canEdit?'':'disabled'}><div class="muted" style="font-size:11.5px;margin-top:3px">Blank = 30 days. Sets the “payment due” date and the due date on the bill in Xero.</div></div>
+        <div class="fld"><label>Self-billing</label><label style="display:flex;gap:7px;align-items:center;font-weight:400;font-size:13px"><input type="checkbox" id="pi_sb" ${s.self_billing?'checked':''} ${canEdit?'':'disabled'} style="width:auto" onchange="el('pi_sbw').style.display=this.checked?'':'none'"> Mercury can self-bill them</label>
+          <div id="pi_sbw" style="${s.self_billing?'':'display:none'}"><select id="pi_sbvat" ${canEdit?'':'disabled'} style="margin-top:6px">${Object.entries(SB_VAT).map(([k,v])=>`<option value="${k}" ${s.self_billing_vat===k?'selected':''}>${esc(v)}</option>`).join('')}</select>
+          <div class="muted" style="font-size:11.5px;margin-top:3px">Needs a signed self-billing agreement${s.self_billing_agreed_on?` (agreed ${jobDate(s.self_billing_agreed_on)})`:''}. HMRC expects it to be reviewed every 12 months.</div></div></div></div>
+      ${canEdit?`<div style="display:flex;gap:10px;align-items:center"><button class="btn-ghost" onclick="pinvSave('${s.id}')">Save</button><span class="savemsg" id="piMsg"></span></div>`:''}
+      <div class="muted" style="font-size:12px;margin-top:10px">They see their POs and submit invoices under <b>My POs &amp; invoices</b> in their own login (set it up on the Details tab).</div></div>
+    <div class="card"><h4 style="margin:0 0 8px">Summary</h4><div class="grid kpis">${kpi('','🧾','POs',PINV.pos.length)}${kpi('','⏳','To review',invs.filter(i=>i.status==='review').length)}${kpi('','❓','In dispute',invs.filter(i=>i.status==='disputed').length)}${kpi('','💷','Due to be paid',jobMoney(toPay,cur))}</div></div></div>
+    <div class="card" style="margin-top:12px;overflow-x:auto"><h4 style="margin:0 0 8px">Purchase orders</h4>${PINV.pos.length?`<table class="tbl"><thead><tr><th>PO</th><th>Job</th><th>Status</th><th style="text-align:right">Value</th><th style="text-align:right">Invoiced</th></tr></thead><tbody>${PINV.pos.map(p=>{ const j=(JOBREG||[]).find(x=>x.id===p.job_id)||{};
+      return `<tr style="cursor:pointer" onclick="openPO('${p.id}')"><td><b>${esc(p.po_ref)}</b></td><td>${esc(j.job_ref||'')}</td><td>${statusChip(({open:'Open',part_invoiced:'Part invoiced',completed:'Completed',cancelled:'Cancelled'})[p.status]||p.status)}</td><td style="text-align:right">${jobMoney(p.total,p.currency)}</td><td style="text-align:right">${jobMoney(p.invoiced,p.currency)}</td></tr>`; }).join('')}</tbody></table>`:'<div class="muted">No POs yet. Raise one from the job or Purchase Orders, choosing <b>'+esc(s.name||'')+'</b> as the supplier.</div>'}</div>
+    <div class="card" style="margin-top:12px;overflow-x:auto"><h4 style="margin:0 0 8px">Invoices</h4>${invs.length?`<table class="tbl"><thead><tr><th>Invoice</th><th>PO / job</th><th>Date</th><th style="text-align:right">Total</th><th>Status</th><th>Payment due</th></tr></thead><tbody>${invs.map(i=>`<tr style="cursor:pointer" onclick="eiView('${i.id}')"><td><b>${esc(i.invoice_no)}</b>${i.self_billed?' <span class="chip grey">SB</span>':''}</td><td>${esc(i.po_ref)}<div class="muted" style="font-size:11.5px">${esc(i.job_ref)}</div></td><td>${jobDate(i.invoice_date)}</td><td style="text-align:right">${jobMoney(i.net+i.vat,i.currency)}</td><td>${eiChip(i)}${i.over_po?' <span class="chip amber">Over PO</span>':''}</td><td>${eiDueCell(i)}</td></tr>`).join('')}</tbody></table>`:'<div class="muted">No invoices submitted from their login yet. (Invoices entered by the office are on the supplier’s page.)</div>'}</div>`;
+}
+async function pinvSave(sid){
+  const t=val('pi_terms'), sbOn=el('pi_sb').checked, s=(SUPPLIERS||[]).find(x=>x.id===sid)||{};
+  const row={payment_terms_days:t===''?null:Math.max(0,Math.min(365,Math.round(Number(t)))), self_billing:sbOn, self_billing_vat:sbOn?val('pi_sbvat'):(s.self_billing_vat||'none')};
+  if(sbOn && !s.self_billing) row.self_billing_agreed_on=ymd(new Date());
+  const r=await sb.from('suppliers').update(row).eq('id',sid).select();
+  if(r.error||!r.data||!r.data.length) return clSay('piMsg','Not saved: '+(r.error?r.error.message:'no permission'),'err');
+  await loadSuppliers(); ENGINV=null; PINV=null; clSay('piMsg','✓ Saved.','ok'); setTimeout(()=>{ const pn=el('precPane'); if(pn&&PREC.tab==='invoicing') pn.innerHTML=pplPaneHtml(); },600);
+}
+async function pinvMakeSupplier(){
+  const w=pplRec(), src=pplSrc(w)||{};
+  if(!confirm(`Create a supplier record called “${w.full_name}” (type: subcontractor) and link it? You can rename it to their trading name afterwards.`)) return;
+  const r=await sb.from('suppliers').insert({name:w.full_name, supplier_type:'subcontractor', status:'Active', contact_name:w.full_name, contact_email:src.email||null, contact_phone:src.phone||null, notes:'Self-employed engineer'}).select().single();
+  if(r.error) return alert('Not created: '+r.error.message);
+  const u=await sb.from('workers').update({supplier_id:r.data.id, worker_type:'self_employed'}).eq('id',w.id).select();
+  if(u.error||!u.data||!u.data.length) return alert('Supplier created, but not linked: '+(u.error?u.error.message:'no permission')+'. Choose it under Details → “Invoiced by”.');
+  await loadSuppliers(); SUPPLIERS_ALL=[]; pplReload(); PINV=null;
+}
+
+/* ======================= Engineer record: Onboarding tab ======================= */
+let EOV=null;
+async function eoLoad(wid){
+  EOV={wid, rows:null, bank:{}};
+  const r=await sb.from('engineer_onboarding').select('*').eq('worker_id',wid).order('created_at',{ascending:false});
+  EOV.rows=r.error?[]:(r.data||[]); EOV.err=r.error?r.error.message:null;
+  if(jobCan('suppliers.bank')&&EOV.rows.length){ const b=await sb.from('engineer_onboarding_bank').select('*').in('onboarding_id',EOV.rows.map(x=>x.id)); (b.data||[]).forEach(x=>EOV.bank[x.onboarding_id]=x); }
+  if(CURRENT==='personrec' && PREC.tab==='onboard'){ const pn=el('precPane'); if(pn) pn.innerHTML=pplPaneHtml(); }
+}
+function eoLink(t){ return location.origin+location.pathname+'?engform='+t; }
+function eoCopy(t){ const x=eoLink(t); try{ navigator.clipboard.writeText(x).then(()=>alert('Link copied. Paste it into a message or email to the engineer.'),()=>prompt('Copy this link:',x)); }catch(e){ prompt('Copy this link:',x); } }
+function pplObHtml(){
+  const w=pplRec(); if(!w) return '';
+  if(!EOV||EOV.wid!==w.id){ eoLoad(w.id); return '<div class="card">Loading…</div>'; }
+  if(EOV.rows===null) return '<div class="card">Loading…</div>';
+  if(EOV.err) return `<div class="card">Couldn’t load: ${esc(EOV.err)}<div class="muted" style="font-size:12px;margin-top:4px">Has 22-engineer-invoicing.sql been run?</div></div>`;
+  const can=jobCan('engineers.onboard'), p=EOV.rows.find(x=>x.status!=='cancelled')||EOV.rows[0];
+  const sendBtn=can?`<button class="addbtn" onclick="eoSendForm('${w.id}')">✉ ${p?'Send the form again':'Send details form'}</button>`:'';
+  const intro=`<div class="muted" style="font-size:12.5px;margin-top:4px">A private link for ${esc(w.full_name)} to fill in their own details: contact and emergency contact, right to work and travel documents, cards and tickets${w.worker_type==='self_employed'?', and as self-employed: UTR, CIS, bank details, insurance and self-billing':''}. Approving it updates this profile.</div>`;
+  if(!p) return `<div class="card"><div style="display:flex;align-items:center;gap:10px"><h4 style="margin:0;flex:1">Engineer details form</h4>${sendBtn}</div>${intro}<div style="margin-top:10px">${pqqChip(null)} Nothing sent yet.</div></div>`;
+  const live=['sent','returned'].includes(p.status);
+  const d=p.data||{}, pe=d.personal||{}, nk=d.nok||{}, tr=d.travel||{}, bz=d.business||{}, bank=EOV.bank[p.id];
+  const row=(l,v)=>`<tr><td class="muted" style="width:42%">${l}</td><td style="white-space:pre-wrap">${v?esc(v):'<span class="muted">—</span>'}</td></tr>`;
+  const fl=kind=>(p.files||[]).filter(f=>f.kind===kind).map(f=>`<a href="#" onclick="event.preventDefault();eiOpenStaff('${jss(f.path)}')">📄 ${esc(f.name)}</a>`).join(' ');
+  const cardT=(t,body)=>`<div class="card" style="margin-bottom:12px"><h4 style="margin:0 0 8px">${t}</h4>${body}</div>`;
+  return `<div class="card" style="margin-bottom:12px"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><h4 style="margin:0;flex:1">Engineer details form ${pqqChip(p.status)} ${p.self_employed?'<span class="chip cyan">Self-employed version</span>':''}</h4>
+      ${live&&can?`<button class="edit-btn" onclick="eoSendForm('${w.id}','${p.id}')">✉ Email link again</button><button class="edit-btn" onclick="eoCopy('${p.token}')">🔗 Copy link</button><button class="edit-btn" style="color:var(--red)" onclick="eoCancel('${p.id}')">Cancel</button>`:''}
+      ${p.status==='submitted'&&can?`<button class="btn" style="width:auto" onclick="eoApproveForm('${p.id}')">✓ Approve</button><button class="btn-ghost" onclick="eoReturnForm('${p.id}')">↩ Send back</button>`:''}
+      ${['approved','cancelled'].includes(p.status)?sendBtn:''}</div>${intro}
+      <div style="font-size:12.5px;margin-top:8px">Sent ${p.sent_to?'to <b>'+esc(p.sent_to)+'</b> ':''}on ${jobDate(String(p.sent_at).slice(0,10))} by ${esc(obWho(p.sent_by))}${live?` · link works until ${jobDate(p.link_expires)}`:''}${p.submitted_at?` · submitted ${jobDate(String(p.submitted_at).slice(0,10))}`:''}${p.reviewed_at?` · ${p.status==='approved'?'approved':'reviewed'} ${jobDate(String(p.reviewed_at).slice(0,10))} by ${esc(obWho(p.reviewed_by))}`:''}</div>
+      ${p.review_note?`<div style="margin-top:6px;font-size:12.5px"><b>${p.status==='returned'?'Sent back because':'Note'}:</b> ${esc(p.review_note)}</div>`:''}</div>
+    ${Object.keys(d).length?`<div class="row2">${cardT('Personal',`<table class="tbl"><tbody>${row('Name',pe.full_name)}${row('Phone',pe.phone)}${row('Email',pe.email)}${row('Home address',pe.address)}${row('Date of birth',pe.dob?jobDate(pe.dob):'')}${row('Nationality',pe.nationality)}${row('Trade',pe.trade)}${row('Emergency contact',[nk.name,nk.relationship,nk.phone].filter(Boolean).join(' · '))}</tbody></table>`)}
+      ${cardT('Right to work &amp; travel',`<table class="tbl"><tbody>${row('Passport',[tr.passport_number,tr.passport_expiry?'expires '+jobDate(tr.passport_expiry):''].filter(Boolean).join(' · '))}${row('A1',[tr.a1_status,tr.a1_expiry?'expires '+jobDate(tr.a1_expiry):''].filter(Boolean).join(' · '))}${row('GHIC / medical',[tr.medical_provider,tr.medical_number,tr.medical_expiry?'expires '+jobDate(tr.medical_expiry):''].filter(Boolean).join(' · '))}</tbody></table>
+        <div style="font-size:12.5px;margin-top:6px">${['passport','a1','medical'].map(k=>fl(k)).filter(Boolean).join(' · ')||'<span class="muted">No copies attached.</span>'}</div>`)}</div>
+      ${cardT('Cards &amp; tickets',(d.cards||[]).length?`<table class="tbl"><thead><tr><th>Card</th><th>Number</th><th>Expiry</th><th>Copy</th></tr></thead><tbody>${d.cards.map(c=>`<tr><td>${esc(c.type==='Other'&&c.other?c.other:c.type)}</td><td>${esc(c.number||'')}</td><td>${c.expiry?`<span class="chip ${cardStatus(c.expiry).c}">${jobDate(c.expiry)}</span>`:''}</td><td>${fl('card:'+c.type)||'—'}</td></tr>`).join('')}</tbody></table>`:'<span class="muted">None given.</span>')}
+      ${p.self_employed?`<div class="row2">${cardT('Their business',`<table class="tbl"><tbody>${row('Trading name',bz.trading_name)}${row('Business address',bz.address)}${row('UTR',bz.utr)}${row('CIS',(EO_CIS.find(x=>x[0]===bz.cis)||['',bz.cis])[1])}${row('VAT number',bz.vat_no)}${row('Company number',bz.company_no)}${row('Self-billing',d.self_billing&&d.self_billing.opt_in?'✓ Opted in':'Not requested')}</tbody></table>`)}
+        ${cardT('Bank details',jobCan('suppliers.bank')?(bank?`<table class="tbl"><tbody>${row('Name on account',bank.account_name)}${row('Bank',bank.bank_name)}${row('Sort code',String(bank.sort_code||'').replace(/^(\d\d)(\d\d)(\d\d)$/,'$1-$2-$3'))}${row('Account number',bank.account_number)}${row('Roll / reference',bank.roll_ref)}</tbody></table><div class="muted" style="font-size:11.5px;margin-top:6px">Check these by phone before paying them for the first time.</div>`:'<span class="muted">Not given yet.</span>'):'<span class="muted">🔒 Only Directors, System Admin and Accounts can see bank details.</span>')}</div>
+      ${cardT('Insurance',(d.insurance||[]).length?`<table class="tbl"><thead><tr><th>Type</th><th>Held</th><th>Cover</th><th>Expiry</th><th>Certificate</th></tr></thead><tbody>${d.insurance.map(i=>`<tr><td>${esc(i.type)}</td><td>${i.held==='yes'?'Yes':i.held==='no'?'No':'—'}</td><td>${esc(i.cover||'')}</td><td>${i.expiry?`<span class="chip ${cardStatus(i.expiry).c}">${jobDate(i.expiry)}</span>`:''}</td><td>${fl('insurance:'+i.type)||'—'}</td></tr>`).join('')}</tbody></table>`:'<span class="muted">None given.</span>')}`:''}`
+    :`<div class="card muted">No answers yet${live?' – they haven’t started or saved the form.':'.'}</div>`}`;
+}
+function eoSendForm(wid, pid){
+  const w=PPL.workers.find(x=>x.id===wid)||{}, src=pplSrc(w)||{}, row=pid?(EOV.rows||[]).find(x=>x.id===pid):null;
+  const first=String(w.full_name||'').trim().split(/\s+/)[0];
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
+  wrap.innerHTML=`<div class="modal" style="max-width:600px"><div class="modal-h"><h3>${row?'Send the link again':'Send details form'} · ${esc(w.full_name||'')}</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b">${row?'':`<label style="display:flex;gap:8px;font-weight:400;margin-bottom:10px"><input type="checkbox" id="eos_se" ${w.worker_type==='self_employed'?'checked':''} style="width:auto"><span>They’re <b>self-employed</b> – also ask for UTR, CIS, bank details, insurance and self-billing</span></label>`}
+      <div class="fld"><label>Send to</label><input id="eos_to" type="email" value="${esc((row&&row.sent_to)||src.email||'')}"></div>
+      <div class="fld"><label>Subject</label><input id="eos_sub" value="Mercury: your engineer details"></div>
+      <div class="fld"><label>Message (a button with their private link is added underneath)</label><textarea id="eos_body" rows="8">Hello${first?' '+first:''},\n\nPlease could you fill in your details for our records using the link below – contact details, emergency contact, right to work and travel documents, and your cards and tickets (with copies). It takes around 10 minutes, and you can save it and come back to it.\n\nKind regards,\n${esc(PROFILE.full_name||'')}\nMercury Automated Solutions</textarea></div>
+      <div class="muted" style="font-size:12px">The link works for 30 days. Or use <b>Copy link</b> to send it by text or WhatsApp.</div></div>
+    <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn-ghost" id="eosCopy" onclick="eoSend('${wid}','${pid||''}',false)">🔗 Copy link</button><button class="btn" id="eosGo" style="width:auto" onclick="eoSend('${wid}','${pid||''}',true)">✉ Send email</button></div><div class="savemsg" id="saveMsg" style="padding-bottom:14px"></div></div>`;
+  document.body.appendChild(wrap);
+}
+async function eoSend(wid, pid, email){
+  const to=val('eos_to'); if(email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return msg('Add the email address to send it to.','err');
+  const off=x=>['eosGo','eosCopy'].forEach(id=>{ if(el(id)) el(id).disabled=x; }); off(true);
+  let p=pid?(EOV.rows||[]).find(x=>x.id===pid):null;
+  if(p && p.link_expires<ymd(new Date(Date.now()+7*86400000))){ const exp=ymd(new Date(Date.now()+30*86400000)); await sb.from('engineer_onboarding').update({link_expires:exp}).eq('id',p.id); p.link_expires=exp; }
+  if(!p){
+    await sb.from('engineer_onboarding').update({status:'cancelled'}).eq('worker_id',wid).in('status',['sent','returned']);
+    const r=await sb.from('engineer_onboarding').insert({worker_id:wid, sent_by:PROFILE.id, sent_to:to||null, self_employed:!!(el('eos_se')||{}).checked}).select().single();
+    if(r.error){ off(false); return msg('Not created: '+r.error.message,'err'); }
+    p=r.data;
+  }
+  if(email){ msg('Sending…');
+    const r=await epCall({action:'obEmail',id:p.id,to,subject:val('eos_sub'),body:(el('eos_body')||{}).value||'',link:eoLink(p.token)});
+    if(!r.ok){ off(false); EOV=null; return msg(r.message+' The form was created: you can use Copy link instead.','err'); }
+    closeForm(); alert(r.message);
+  } else { closeForm(); eoCopy(p.token); }
+  EOV=null; const pn=el('precPane'); if(pn&&PREC.tab==='onboard') pn.innerHTML=pplPaneHtml();
+}
+async function eoCancel(id){ if(!confirm('Cancel this form? Its link will stop working.')) return; const r=await sb.from('engineer_onboarding').update({status:'cancelled'}).eq('id',id); if(r.error) return alert(r.error.message); EOV=null; const pn=el('precPane'); if(pn) pn.innerHTML=pplPaneHtml(); }
+function eoApproveForm(id){
+  const p=(EOV.rows||[]).find(x=>x.id===id)||{}, d=p.data||{}, opt=d.self_billing&&d.self_billing.opt_in;
+  const chk=(i,t,on)=>`<label style="display:flex;gap:8px;font-weight:400;margin-bottom:8px"><input type="checkbox" id="${i}" ${on?'checked':''} style="width:auto"><span>${t}</span></label>`;
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
+  wrap.innerHTML=`<div class="modal" style="max-width:540px"><div class="modal-h"><h3>Approve engineer details</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b"><div class="note" style="margin-bottom:10px">Updates their contact details, safety &amp; travel record and cards (blank answers never wipe what’s there).${p.self_employed?' As self-employed, their supplier record is created and linked if they haven’t got one.':''}</div>
+      ${p.self_employed?chk('eoa_ins','Add their insurance (with expiry dates and certificates) to their supplier’s <b>Documents &amp; compliance</b>',true)
+        +(opt?chk('eoa_sb','They asked to be <b>self-billed</b> – switch self-billing on (make sure the self-billing agreement is signed)',false)+`<div class="fld"><label>VAT on self-billed invoices</label><select id="eoa_vat">${Object.entries(SB_VAT).map(([k,v])=>`<option value="${k}" ${k===((d.business||{}).vat_no?'reverse_charge':'none')?'selected':''}>${esc(v)}</option>`).join('')}</select></div>`:''):''}
+      <div class="fld"><label>Note (optional)</label><textarea id="eoa_note" rows="2"></textarea></div></div>
+    <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn" id="eoaGo" style="width:auto" onclick="eoApprove('${id}')">✓ Approve</button></div><div class="savemsg" id="saveMsg" style="padding-bottom:14px"></div></div>`;
+  document.body.appendChild(wrap);
+}
+async function eoApprove(id){
+  el('eoaGo').disabled=true; msg('Approving…');
+  const r=await epCall({action:'obApprove',id,addInsurance:!!(el('eoa_ins')||{}).checked,selfBilling:!!(el('eoa_sb')||{}).checked,sbVat:val('eoa_vat'),note:val('eoa_note')});
+  if(!r.ok){ el('eoaGo').disabled=false; return msg(r.message,'err'); }
+  closeForm(); alert(r.message); EOV=null; PINV=null; await loadSuppliers(); await loadEngReg(); pplReload();
+}
+function eoReturnForm(id){
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
+  wrap.innerHTML=`<div class="modal" style="max-width:520px"><div class="modal-h"><h3>Send back for changes</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b"><div class="fld"><label>What needs changing? <span class="req">*</span></label><textarea id="eor_note" rows="4" placeholder="e.g. Please attach a copy of your CSCS card – the photo is unreadable."></textarea></div>
+      <label style="display:flex;gap:8px;font-weight:400"><input type="checkbox" id="eor_mail" checked style="width:auto">Email them this note with their link</label></div>
+    <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn" id="eorGo" style="width:auto" onclick="eoReturn('${id}')">↩ Send back</button></div><div class="savemsg" id="saveMsg" style="padding-bottom:14px"></div></div>`;
+  document.body.appendChild(wrap);
+}
+async function eoReturn(id){
+  const note=val('eor_note'); if(!note) return msg('Say what needs changing.','err');
+  const p=(EOV.rows||[]).find(x=>x.id===id);
+  el('eorGo').disabled=true;
+  const r=await epCall({action:'obReturn',id,note,sendEmail:el('eor_mail').checked,link:p?eoLink(p.token):''});
+  if(!r.ok){ el('eorGo').disabled=false; return msg(r.message,'err'); }
+  closeForm(); alert(r.message); EOV=null; const pn=el('precPane'); if(pn) pn.innerHTML=pplPaneHtml();
+}
+
+/* ======================= THE ENGINEER'S DETAILS FORM (no login) ======================= */
+let EOF_=null;
+async function renderEngObPublic(token){
+  document.title='Your details · Mercury';
+  el('root').innerHTML=`<div class="center"><div class="authcard"><div class="authlogo logo-mark"><img class="logomark" src="${MLOGO}" alt="Mercury"></div><p class="sub">Loading your form…</p></div></div>`;
+  const r=await epCall({action:'obLoad',token});
+  if(!r.ok){ el('root').innerHTML=`<div class="center"><div class="authcard"><div class="authlogo logo-mark"><img class="logomark" src="${MLOGO}" alt="Mercury"></div><h1>Your details</h1><p class="sub">${esc(r.message)}</p></div></div>`; return; }
+  EOF_={token,...r,data:r.data||{},files:r.files||[]}; eofDraw();
+}
+function eofDraw(){
+  const F=EOF_, d=F.data, pe=d.personal||{}, nk=d.nok||{}, tr=d.travel||{}, bz=d.business||{}, dec=d.declaration||{};
+  const cards=d.cards||[], ins=EO_INS.map(t=>(d.insurance||[]).find(i=>i&&i.type===t)||{type:t});
+  const ro=!F.editable, dis=ro?'disabled':''; let n=0;
+  const inp=(id,label,v,o)=>{o=o||{}; return `<div class="fld"><label>${label}${o.req?' <span class="req">*</span>':''}</label>${o.area?`<textarea id="${id}" rows="${o.area}" ${dis}>${esc(v||'')}</textarea>`:`<input id="${id}" ${o.type?`type="${o.type}"`:''} value="${esc(v||'')}" ${o.ph?`placeholder="${esc(o.ph)}"`:''} ${dis}>`}</div>`; };
+  const sel=(id,label,v,opts,req)=>`<div class="fld"><label>${label}${req?' <span class="req">*</span>':''}</label><select id="${id}" ${dis}><option value="">— choose —</option>${opts.map(o=>`<option value="${esc(o[0])}" ${v===o[0]?'selected':''}>${esc(o[1])}</option>`).join('')}</select></div>`;
+  const up=(kind,label)=>`<span>${F.files.filter(f=>f.kind===kind).map(f=>`<span style="font-size:12.5px;margin-right:6px">📄 ${esc(f.name)}${ro?'':` <a href="#" style="color:var(--red)" onclick="event.preventDefault();eofRemove('${jss(f.path)}')">✕</a>`}</span>`).join('')}
+      ${ro?'':`<label class="btn-ghost" style="display:inline-block;padding:5px 12px;cursor:pointer;font-size:12.5px">📎 ${esc(label)}<input type="file" accept="application/pdf,image/*" style="display:none" onchange="eofUpload('${jss(kind)}',this)"></label>`}</span>`;
+  const sec=(title,body,sub)=>`<div class="card" style="margin-bottom:14px"><h3 style="margin:0 0 4px">${++n}. ${title}</h3>${sub?`<div class="muted" style="font-size:12.5px;margin-bottom:10px">${sub}</div>`:''}${body}</div>`;
+  const status=F.status==='submitted'?'<b>Thank you – your details have been sent to Mercury.</b>':F.status==='approved'?'<b>Your details have been received.</b> Thank you.':F.expired?'<b>This link has expired.</b> Please ask Mercury for a new one.':'';
+  el('root').innerHTML=`<div class="obform" style="max-width:860px;margin:0 auto;padding:18px 14px 60px">
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px"><img src="${MLOGO}" alt="Mercury" style="height:46px"><div><h2 style="margin:0">Your details</h2><div class="muted">${esc(F.name||'')} · Mercury Automated Solutions</div></div></div>
+    ${status?`<div class="card" style="margin-bottom:14px;border-left:3px solid var(--green)">${status}</div>`:''}
+    ${F.note&&F.editable?`<div class="card" style="margin-bottom:14px;border-left:3px solid var(--amber)"><b>Changes needed:</b><div style="white-space:pre-wrap;margin-top:4px">${esc(F.note)}</div></div>`:''}
+    ${ro?'':`<div class="muted" style="margin-bottom:12px;font-size:13px">Please check and complete your details. You can save and come back with the same link (it works until ${jobDate(F.linkExpires)}). Fields marked <span class="req">*</span> are needed. Your details are kept privately by Mercury.</div>`}
+    ${sec('Personal details',`<div class="frow">${inp('eo_fn','Full name',pe.full_name,{req:1})}${inp('eo_tr','Trade / skill',pe.trade,{ph:'e.g. Electrical, Mechanical'})}</div>
+      <div class="frow">${inp('eo_ph','Mobile number',pe.phone,{req:1,type:'tel'})}${inp('eo_em','Email address',pe.email,{req:1,type:'email'})}</div>
+      ${inp('eo_ad','Home address',pe.address,{req:1,area:2})}
+      <div class="frow">${inp('eo_dob','Date of birth',pe.dob,{type:'date'})}${inp('eo_nat','Nationality',pe.nationality)}</div>`)}
+    ${sec('Emergency contact',`<div class="frow">${inp('eo_nkn','Name',nk.name,{req:1})}${inp('eo_nkr','Relationship',nk.relationship,{ph:'e.g. Partner'})}</div>${inp('eo_nkp','Phone number',nk.phone,{req:1,type:'tel'})}`)}
+    ${sec('Right to work and travel',`<div class="frow">${inp('eo_pn','Passport number',tr.passport_number)}${inp('eo_pe','Passport expiry',tr.passport_expiry,{type:'date'})}</div><div style="margin-bottom:10px">${up('passport','Attach passport photo page')}</div>
+      <div class="frow">${sel('eo_a1s','A1 certificate (for work in the EU)',tr.a1_status,[['Not needed','Not needed'],['Applied','Applied for'],['Held','Held']])}${inp('eo_a1e','A1 expiry',tr.a1_expiry,{type:'date'})}</div><div style="margin-bottom:10px">${up('a1','Attach A1')}</div>
+      <div class="frow">${inp('eo_mp','GHIC / EHIC / travel medical insurer',tr.medical_provider)}${inp('eo_mn','Card / policy number',tr.medical_number)}</div>${inp('eo_me','Medical card expiry',tr.medical_expiry,{type:'date'})}<div>${up('medical','Attach card')}</div>`,'Only needed if you travel for work abroad, but your passport is also proof of your right to work.')}
+    ${sec('Cards and tickets',`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th></th><th>Card number</th><th>Expiry <span class="req">*</span></th><th>Copy</th></tr></thead><tbody>${EO_CARDS.map((c,k)=>{ const it=cards.find(x=>x&&x.type===c)||{}, on=cards.some(x=>x&&x.type===c);
+        return `<tr><td><label style="display:flex;gap:7px;align-items:flex-start;font-weight:400;font-size:13.5px"><input type="checkbox" id="eoc_c${k}" ${on?'checked':''} ${dis} style="width:auto;margin-top:3px">${esc(c)}</label>${c==='Other'?`<input id="eoc_o${k}" value="${esc(it.other||'')}" placeholder="which card?" ${dis} style="margin-top:4px">`:''}</td>
+          <td><input id="eoc_n${k}" value="${esc(it.number||'')}" ${dis}></td><td><input type="date" id="eoc_e${k}" value="${esc(it.expiry||'')}" ${dis}></td><td>${up('card:'+c,'Attach')}</td></tr>`; }).join('')}</tbody></table></div>`,'Tick each card you hold, with its expiry date, and attach a photo of it.')}
+    ${F.selfEmployed?sec('Your business',`<div class="frow">${inp('eo_bt','Trading name (if different from your name)',bz.trading_name)}${inp('eo_utr','UTR (Unique Taxpayer Reference)',bz.utr,{req:1})}</div>
+      ${inp('eo_ba','Business address (if different from home)',bz.address,{area:2})}
+      <div class="frow">${sel('eo_cis','CIS status',bz.cis,EO_CIS,1)}${inp('eo_vat','VAT number (if registered)',bz.vat_no)}</div>${inp('eo_co','Company registration number (if a limited company)',bz.company_no)}`)
+      +sec('Bank details',`${F.bankSaved?`<div class="chip green" style="margin-bottom:8px">Bank details saved (account ending …${esc(F.bankEnds||'')})</div><div class="muted" style="font-size:12.5px;margin-bottom:8px">For security they aren’t shown again.${ro?'':' Leave these empty to keep them, or fill them all in to replace them.'}</div>`:''}
+        ${ro?'':`<div class="frow">${inp('eo_ban','Name on bank account','',{req:!F.bankSaved})}${inp('eo_bn','Bank name','',{req:!F.bankSaved})}</div><div class="frow">${inp('eo_sc','Sort code','',{req:!F.bankSaved,ph:'12-34-56'})}${inp('eo_acc','Account number','',{req:!F.bankSaved,ph:'8 digits'})}</div>${inp('eo_roll','Building society roll / reference (if any)','')}`}`,'Where Mercury pays your invoices. Only Mercury’s accounts team can see these.')
+      +sec('Insurance',`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Insurance</th><th>Held?</th><th>Cover</th><th>Expiry</th><th>Certificate</th></tr></thead><tbody>${ins.map((i,k)=>`<tr><td><b>${esc(i.type)}</b>${k===0?' <span class="req">*</span>':''}</td>
+          <td><select id="eoi_h${k}" ${dis} style="width:auto"><option value="">—</option>${['yes','no'].map(o=>`<option value="${o}" ${i.held===o?'selected':''}>${o==='yes'?'Yes':'No'}</option>`).join('')}</select></td>
+          <td><input id="eoi_c${k}" value="${esc(i.cover||'')}" placeholder="e.g. £5m" ${dis}></td><td><input type="date" id="eoi_e${k}" value="${esc(i.expiry||'')}" ${dis}></td><td>${up('insurance:'+i.type,'Attach')}</td></tr>`).join('')}</tbody></table></div>`)
+      +sec('Self-billing (optional)',`<label style="display:flex;gap:8px;font-weight:400;font-size:13.5px"><input type="checkbox" id="eo_sb" ${(d.self_billing||{}).opt_in?'checked':''} ${dis} style="width:auto;margin-top:3px"><span>I’d like Mercury to <b>self-bill</b> me: Mercury creates my invoices for work on my POs, and I get a copy of each one. I agree not to issue my own invoices for that work, and to tell Mercury straight away if my VAT registration changes. The agreement lasts 12 months unless either of us ends it sooner.</span></label>`,'If you’d rather send your own invoices, leave this unticked.'):''}
+    ${sec('Declaration',`<label style="display:flex;gap:8px;font-weight:400;font-size:13.5px;margin-bottom:10px"><input type="checkbox" id="eo_ok" ${dec.agree?'checked':''} ${dis} style="width:auto;margin-top:3px"><span>The information I have given is accurate, and I will tell Mercury about any changes (including cards, insurance and contact details). <span class="req">*</span></span></label>${inp('eo_dn','Your name (this is your signature)',dec.name,{req:1})}${dec.date?`<div class="muted" style="font-size:12.5px">Signed ${jobDate(dec.date)}</div>`:''}`)}
+    ${ro?'':`<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><button class="btn-ghost" id="eoSave" onclick="eofSave(false)">💾 Save and finish later</button><button class="btn" id="eoSubmit" style="width:auto" onclick="eofSave(true)">Send to Mercury</button><span class="savemsg" id="eoMsg"></span></div>`}
+  </div>`;
+}
+function eofCollect(){
+  const v=id=>{ const e=el(id); return e?String(e.value||'').trim():''; }, F=EOF_;
+  const d={...F.data};
+  d.personal={full_name:v('eo_fn'),trade:v('eo_tr'),phone:v('eo_ph'),email:v('eo_em'),address:v('eo_ad'),dob:v('eo_dob'),nationality:v('eo_nat')};
+  d.nok={name:v('eo_nkn'),relationship:v('eo_nkr'),phone:v('eo_nkp')};
+  d.travel={passport_number:v('eo_pn'),passport_expiry:v('eo_pe'),a1_status:v('eo_a1s'),a1_expiry:v('eo_a1e'),medical_provider:v('eo_mp'),medical_number:v('eo_mn'),medical_expiry:v('eo_me')};
+  d.cards=EO_CARDS.map((c,k)=>(el('eoc_c'+k)||{}).checked?{type:c,number:v('eoc_n'+k),expiry:v('eoc_e'+k),...(c==='Other'?{other:v('eoc_o'+k)}:{})}:null).filter(Boolean);
+  if(F.selfEmployed){
+    d.business={trading_name:v('eo_bt'),utr:v('eo_utr'),address:v('eo_ba'),cis:v('eo_cis'),vat_no:v('eo_vat'),company_no:v('eo_co')};
+    d.insurance=EO_INS.map((t,k)=>({type:t,held:v('eoi_h'+k),cover:v('eoi_c'+k),expiry:v('eoi_e'+k)}));
+    d.self_billing={opt_in:!!(el('eo_sb')||{}).checked};
+  }
+  d.declaration={name:v('eo_dn'),agree:!!(el('eo_ok')||{}).checked};
+  const bank=F.selfEmployed?{account_name:v('eo_ban'),bank_name:v('eo_bn'),sort_code:v('eo_sc'),account_number:v('eo_acc'),roll_ref:v('eo_roll')}:{};
+  return {d,bank};
+}
+function eofSay(t,c){ const m=el('eoMsg'); if(m){ m.textContent=t; m.className='savemsg '+(c||''); } }
+async function eofSave(submit, quiet){
+  const F=EOF_; if(!F||!F.editable) return;
+  const {d,bank}=eofCollect(), anyBank=Object.values(bank).some(x=>x);
+  if(anyBank){
+    if(bank.sort_code && bank.sort_code.replace(/\D/g,'').length!==6) return eofSay('The sort code should be 6 digits.','err');
+    if(bank.account_number && bank.account_number.replace(/\D/g,'').length!==8) return eofSay('The account number should be 8 digits.','err');
+    if(!(bank.account_name&&bank.bank_name&&bank.sort_code&&bank.account_number)) return eofSay('Please fill in all the bank boxes, or leave them all empty for now.','err');
+  }
+  if(submit){ const noExp=(d.cards||[]).filter(c=>c.type!=='Other'&&!c.expiry).map(c=>c.type); if(noExp.length) return eofSay('Please add the expiry date for: '+noExp.join(', ')+'.','err');
+    if(!confirm('Send your details to Mercury now?')) return; }
+  ['eoSave','eoSubmit'].forEach(id=>{ if(el(id)) el(id).disabled=true; }); if(!quiet) eofSay(submit?'Sending…':'Saving…');
+  const r=await epCall({action:'obSave',token:F.token,data:d,bank,files:F.files,submit});
+  ['eoSave','eoSubmit'].forEach(id=>{ if(el(id)) el(id).disabled=false; });
+  if(!r.ok) return eofSay(r.message,'err');
+  F.data=d; if(anyBank){ F.bankSaved=true; F.bankEnds=bank.account_number.replace(/\D/g,'').slice(-3); }
+  if(submit){ F.status='submitted'; F.editable=false; eofDraw(); try{ window.scrollTo(0,0); }catch(e){} return; }
+  if(anyBank) eofDraw();
+  eofSay(quiet?'Saved.':'Saved. You can close this page and come back with the same link.','ok');
+}
+async function eofUpload(kind, input){
+  const f=(input.files||[])[0]; input.value=''; if(!f) return;
+  if(f.size>15*1024*1024) return alert(`${f.name} is bigger than 15 MB.`);
+  const {d}=eofCollect(); EOF_.data=d; eofSay('Uploading '+f.name+'…');
+  try{ const u=await eiUpload(f,'obUploadUrl',{token:EOF_.token}); EOF_.files=EOF_.files.filter(x=>x.kind!==kind||kind==='other'); EOF_.files.push({...u,kind}); }
+  catch(e){ return eofSay('Upload failed: '+(e.message||e),'err'); }
+  eofDraw(); await eofSave(false,true);
+}
+async function eofRemove(path){ if(!confirm('Remove this document?')) return; const {d}=eofCollect(); EOF_.data=d; EOF_.files=EOF_.files.filter(f=>f.path!==path); eofDraw(); await eofSave(false,true); }
+
 /* ============ SETUP SCREEN (config not filled in yet) ============ */
 function renderSetup(){
   el('root').innerHTML=`<div class="center"><div class="authcard">
@@ -1143,6 +1689,7 @@ async function startApp(){
     await loadEngReg();
     renderShell();
     go('hq');
+    engInvLoad();   // engineer invoices waiting for review: badge on the menu
   } else if(PROFILE.role==='supplier'){
     // Labour supplier: self-service portal, only their own data
     await loadSupplierData();
@@ -1304,6 +1851,7 @@ function renderShell(){
       ${nl('💷 Purchasing &amp; Finance')}
       ${nb('poreg','🧾','Purchase Orders')}
       ${nb('suppinv','📑','Supplier Invoices')}
+      ${nb('enginv','🧾','Engineer Invoices')}
       ${nb('commercial','📊','Commercial')}
       ${nb('creports','📈','Reports')}
       ${nb('xero','🔄','Send to Xero')}
@@ -1370,7 +1918,7 @@ function renderShell(){
       <button class="nav-btn" data-page="quotes"><span class="ic">📝</span> Quote Requests</button>
       <button class="nav-btn" data-page="analytics"><span class="ic">📊</span> Analytics</button>`;
   const staffNav = (!isOffice && !isClient && !isSupplier) ? `
-      ${PROFILE.role==='engineer'?`<div class="navlabel">My work</div><button class="nav-btn" data-page="myrams"><span class="ic">🦺</span> My RAMS</button>`:''}
+      ${PROFILE.role==='engineer'?`<div class="navlabel">My work</div><button class="nav-btn" data-page="myrams"><span class="ic">🦺</span> My RAMS</button><button class="nav-btn" data-page="myinv"><span class="ic">🧾</span> My POs &amp; invoices</button>`:''}
       <div class="navlabel">Programme</div>
       <button class="nav-btn active" data-page="overview"><span class="ic">◫</span> Overview</button>
       <button class="nav-btn" data-page="sites"><span class="ic">▦</span> Sites &amp; Progress</button>
@@ -5558,6 +6106,7 @@ async function ntfRemove(id){
 /* Pages that still show the client picked in the side menu (release 9) */
 const CLIENT_SCOPED_PAGES=['sites','schedule','rota','teams','callouts','shifts','installs','gallery','project','documents','notify','quotes','requests','reports','overview','completed','checkins'];
 const TITLES={hq:'HQ — Business Overview',digest:'Daily Digest',clients:'Clients',jobs:'Job Status — Mobilisation Control',completed:'Completed Works',crm:'Pipeline',pipeline:'Pipeline',command:'Command Centre',checkins:'Site Check-ins',engineers:'Engineers',personrec:'Engineer',compliance:'Compliance — Expiries & Right to Work',overview:'Programme Overview',sites:'Progress',schedule:'Schedule',rota:'Shift Rota',teams:'Site Team Profiles',installs:'Install Reports',risks:'Risk Register',callouts:'Call-Out Reports',shifts:'Shift Reports',reports:'Activity Feed',gallery:'Photo Evidence',analytics:'Analytics & Insights',documents:'Documents',notify:'Email Updates',project:'Project Plan',requests:'Work Requests',quotes:'Quote Requests',quality:'Quality & Handover',suppliers:'Suppliers — Labour Partners',finance:'Profit & Margins',sup_home:'Dashboard',sup_engineers:'Engineers',sup_jobs:'Bookings',sup_timesheets:'Timesheets',sup_feedback:'Performance & Feedback',sup_docs:'Compliance & Documents'};
+TITLES.enginv='Engineer invoices'; TITLES.myinv='My POs & invoices';
 function go(page){
   CURRENT=page;
   document.querySelectorAll('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
@@ -5575,6 +6124,8 @@ function go(page){
     else if(page==='suppliers')html=pageSuppliers2();
     else if(page==='suprec')html=pageSupRec();
     else if(page==='myrams')html=pageMyRams();
+    else if(page==='myinv')html=pageMyInv();
+    else if(page==='enginv')html=pageEngInv();
     else if(page==='sup_pos')html=pageSupPOs();
     else if(page==='sup_company')html=pageSupCompany();
     else if(page==='finance')html=pageFinance();
@@ -6252,7 +6803,7 @@ function renderQuoteModal(){
         <div class="fld"><label>Quote title <span class="req">*</span></label><input id="qe_title" ${dis} value="${esc(q.title||'')}" placeholder="e.g. Conveyor install, line 3"></div>
         <div class="fld"><label>Site</label><select id="qe_site" ${dis} onchange="qSiteChanged(this)">${jobSiteOptions(q.client_id,q.site_id,!dis)}</select></div>
       </div>
-      <div id="qeNewSite" class="card" style="display:none;padding:10px 12px;margin-bottom:10px;border-style:dashed"><div style="font-weight:700;margin-bottom:6px">New site for this client</div>${clSiteFields({},'qs')}<button class="btn-ghost" onclick="qAddSite()">＋ Add site</button></div>
+      <div id="qeNewSite" class="card" style="display:none;padding:10px 12px;margin-bottom:10px;border-style:dashed"><div style="font-weight:700;margin-bottom:6px">New site for this client</div>${clSiteFields({},'qs')}<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn-ghost" id="qsAdd" onclick="qAddSite()">＋ Add site</button><button class="btn-ghost" onclick="el('qeNewSite').style.display='none'">Cancel</button><span class="savemsg" id="qsMsg"></span></div></div>
       ${dis?'':`<div class="fld"><label>Pick a contact <span class="muted" style="font-weight:500">(the site’s contacts and head office)</span></label><select id="qe_cpick" onchange="qPickContact(this.value)">${qContactOptions(q.client_id,q.site_id)}</select></div>`}
       <div class="frow">
         <div class="fld"><label>Client contact</label><input id="qe_cname" ${dis} value="${esc(q.contact_name||'')}" placeholder="Name"></div>
@@ -10109,15 +10660,22 @@ function qSiteChanged(sel){
 }
 function qClientChanged(){ qCurNote(); el('qe_site').innerHTML=jobSiteOptions(val('qe_client'),'',true); const n=el('qeNewSite'); if(n) n.style.display='none'; qRefreshContacts(); }
 async function qAddSite(){
-  const client=val('qe_client'); if(!client) return msg('Choose the client first.','err');
-  const row=clSiteRow('qs'); if(!row.name) return msg('Give the new site a name.','err');
-  if(!row.nearest_ae) return msg('Enter the nearest A&E for the new site.','err');
+  /* messages show next to the Add site button (not at the bottom of the quote) */
+  const say=(t,c,focus)=>{ const m=el('qsMsg'); if(m){ m.textContent=t; m.className='savemsg '+(c||''); }
+    ['qs_name','qs_ae'].forEach(id=>{ const e=el(id); if(e) e.style.borderColor=''; });
+    if(focus){ const e=el(focus); if(e){ e.style.borderColor='var(--red)'; e.focus(); e.scrollIntoView({block:'center',behavior:'smooth'}); } } };
+  const client=val('qe_client'); if(!client) return say('Choose the client first.','err','qe_client');
+  const row=clSiteRow('qs'); if(!row.name) return say('Give the new site a name.','err','qs_name');
+  if(!row.nearest_ae) return say('Enter the nearest A&E – it goes onto the RAMS.','err','qs_ae');
+  const b=el('qsAdd'); if(b) b.disabled=true; say('Adding…');
   const r=await sb.from('sites').insert({...row, client_id:client}).select().single();
-  if(r.error) return msg('Site not added: '+r.error.message,'err');
+  if(b) b.disabled=false;
+  if(r.error) return say('Site not added: '+r.error.message,'err');
   JOBREG_SITES.push(r.data);
   el('qe_site').innerHTML=jobSiteOptions(client, r.data.id, true);
   el('qeNewSite').style.display='none'; ['name','code','addr','city','country'].forEach(k=>{ const e=el('qs_'+k); if(e) e.value=''; });
-  qRefreshContacts(); msg('✓ Site added and chosen.','ok');
+  qRefreshContacts(); say(''); msg('✓ Site added and chosen.','ok');
+  const sel=el('qe_site'); if(sel){ sel.style.borderColor='var(--green)'; setTimeout(()=>{ sel.style.borderColor=''; },2500); }
 }
 /* ===================================================================
    PEOPLE & COMPLIANCE  —  release 14 (build release 6).
@@ -10130,7 +10688,7 @@ async function qAddSite(){
 let PPL=null, PPL_ERR=null, PPL_LOADING=false, PPL_P=null;
 let PPL_F={type:'all', status:'active', comp:'all', q:''};
 let PREC={id:null, tab:'details'};
-const PREC_TABS=[['details','Details'],['cards','Cards & competencies'],['safety','🔒 Safety & travel'],['rates','Rates'],['jobs','Jobs & hours']];
+const PREC_TABS=[['details','Details'],['onboard','Onboarding'],['cards','Cards & competencies'],['safety','🔒 Safety & travel'],['rates','Rates'],['invoicing','POs & invoices'],['jobs','Jobs & hours']];
 const PPL_TYPES={employed:['Employed','green'], self_employed:['Self-employed','cyan'], agency:['Agency','violet'], unclassified:['To classify','amber']};
 
 function pplTypeChip(t){ const x=PPL_TYPES[t]||[t,'grey']; return `<span class="chip ${x[1]}">${esc(x[0])}</span>`; }
@@ -10268,7 +10826,7 @@ async function pplAddSave(){
 /* ---------------- record page ---------------- */
 async function openPersonRecord(id, tab){ PREC={id, tab:tab||'details'}; if(PPL===null) await pplLoad(); go('personrec'); }
 function pplRec(){ return PPL&&PPL.workers.find(w=>w.id===PREC.id); }
-function pplTab(t){ PREC.tab=t; document.querySelectorAll('#precTabs .jtab').forEach(b=>b.classList.toggle('on',b.dataset.t===t)); const p=el('precPane'); if(p){ p.innerHTML=pplPaneHtml(); pplAfter(); } }
+function pplTab(t){ if(t==='onboard'&&PREC.tab!=='onboard') EOV=null; if(t==='invoicing'&&PREC.tab!=='invoicing'){ PINV=null; ENGINV=null; } PREC.tab=t; document.querySelectorAll('#precTabs .jtab').forEach(b=>b.classList.toggle('on',b.dataset.t===t)); const p=el('precPane'); if(p){ p.innerHTML=pplPaneHtml(); pplAfter(); } }
 function pplAfter(){ pplFillPhotos(el('content')); if(PREC.tab==='jobs') pplLoadHours(); if(PREC.tab==='details') pplLoginFill(); }
 function pagePersonRec(){
   if(PROFILE.role!=='admin') return emptyState('🔒','Mercury staff only','');
@@ -10279,7 +10837,7 @@ function pagePersonRec(){
   return `<div class="sechead"><button class="btn-ghost" style="padding:4px 10px" onclick="go('engineers')">← Engineers</button>
       <div style="display:flex;gap:10px;align-items:center;margin-left:6px">${pplAvatar(w,40)}<div><h3 style="margin:0">${esc(w.full_name)}</h3><div class="muted" style="font-size:12px">${esc(s.trade||'')}${w.supplier_id&&w.worker_type!=='employed'?' · '+esc(pplSupplierName(w.supplier_id)):''}</div></div></div>
       <span class="sub">${pplTypeChip(w.worker_type)} ${pplActive(w)?'':'<span class="chip grey">Left</span>'} ${r==='red'?'<span class="chip red">Expired card</span>':r==='amber'?'<span class="chip amber">Card expiring</span>':''}</span><span class="line"></span></div>
-    <div class="jtabs" id="precTabs" style="margin-bottom:12px">${PREC_TABS.filter(t=>t[0]!=='rates'||jobCan('cost_rates.view')).map(([k,l])=>`<button class="jtab ${PREC.tab===k?'on':''}" data-t="${k}" onclick="pplTab('${k}')">${l}${k==='cards'?` <span class="muted" style="font-weight:500">${pplCards(w.id).length||''}</span>`:''}</button>`).join('')}</div>
+    <div class="jtabs" id="precTabs" style="margin-bottom:12px">${PREC_TABS.filter(t=>(t[0]!=='rates'||jobCan('cost_rates.view')) && (t[0]!=='invoicing'||w.worker_type!=='employed'||w.supplier_id)).map(([k,l])=>`<button class="jtab ${PREC.tab===k?'on':''}" data-t="${k}" onclick="pplTab('${k}')">${l}${k==='cards'?` <span class="muted" style="font-weight:500">${pplCards(w.id).length||''}</span>`:''}</button>`).join('')}</div>
     <div id="precPane">${pplPaneHtml()}</div>`;
 }
 function pplPaneHtml(){
@@ -10290,6 +10848,8 @@ function pplPaneHtml(){
       case 'safety': return pplSafetyHtml();
       case 'rates': return pplRatesHtml();
       case 'jobs': return pplJobsHtml();
+      case 'invoicing': return pplInvHtml();
+      case 'onboard': return pplObHtml();
     }
   }catch(e){ return `<div class="card">Could not draw this tab: ${esc(e.message)}</div>`; }
   return '';
@@ -11908,7 +12468,8 @@ function supDetailsHtml(s){
         <div class="fld"><label>Status</label><select id="sd_status">${['Active','On hold'].map(o=>`<option ${s.status===o?'selected':''}>${o}</option>`).join('')}</select></div></div>
       <div class="fld"><label>Address</label><textarea id="sd_addr" rows="2">${esc(s.address||'')}</textarea></div>
       <div class="frow">${f('sd_co','Company number',s.company_no)}${f('sd_vat','VAT number',s.vat_no)}</div>
-      <div class="frow">${f('sd_terms','Payment terms',s.payment_terms)}<div class="fld"><label>Currency</label><select id="sd_cur">${['GBP','EUR','USD'].map(c=>`<option ${c===(s.default_currency||'GBP')?'selected':''}>${c}</option>`).join('')}</select></div></div></div>
+      <div class="frow"><div class="fld"><label>Payment terms (days)</label><input type="number" min="0" max="365" id="sd_tdays" value="${s.payment_terms_days??''}" placeholder="30"><div class="muted" style="font-size:11.5px;margin-top:3px">Blank = 30. Sets when their bills are due (Xero and engineer invoices).</div></div>${f('sd_terms','Payment terms note',s.payment_terms)}</div>
+      <div class="frow"><div class="fld"><label>Currency</label><select id="sd_cur">${['GBP','EUR','USD'].map(c=>`<option ${c===(s.default_currency||'GBP')?'selected':''}>${c}</option>`).join('')}</select></div></div></div>
     <div class="card"><h4 style="margin:0 0 10px">Contact</h4>${f('sd_cn','Contact name',s.contact_name)}<div class="frow">${f('sd_em','Email',s.contact_email,'email')}${f('sd_ph','Phone',s.contact_phone)}</div>
       <div class="fld"><label>Notes (internal)</label><textarea id="sd_notes" rows="3">${esc(s.notes||'')}</textarea></div>
       <div id="supXeroBox"></div>${(setTimeout(()=>supXeroFill(s.id),0),'')}
@@ -11918,7 +12479,7 @@ function supDetailsHtml(s){
 async function supSaveDetails(){
   const v=k=>{ const e=el(k); return e?e.value.trim():''; };
   const row={name:v('sd_name'), supplier_type:v('sd_type'), status:v('sd_status'), address:v('sd_addr')||null, company_no:v('sd_co')||null, vat_no:v('sd_vat')||null,
-    payment_terms:v('sd_terms')||null, default_currency:v('sd_cur')||'GBP', contact_name:v('sd_cn')||null, contact_email:v('sd_em')||null, contact_phone:v('sd_ph')||null, notes:v('sd_notes')||null};
+    payment_terms:v('sd_terms')||null, payment_terms_days:v('sd_tdays')===''?null:Math.max(0,Math.min(365,Math.round(Number(v('sd_tdays'))))), default_currency:v('sd_cur')||'GBP', contact_name:v('sd_cn')||null, contact_email:v('sd_em')||null, contact_phone:v('sd_ph')||null, notes:v('sd_notes')||null};
   if(!row.name) return clSay('sdMsg','Enter the name.','err');
   const r=await sb.from('suppliers').update(row).eq('id',SREC.id).select();
   if(r.error||!r.data||!r.data.length) return clSay('sdMsg','Not saved: '+(r.error?r.error.message:'no permission'),'err');
