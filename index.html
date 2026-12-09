@@ -1632,7 +1632,7 @@ function pageMyJobs(){
   if(MYJOBS.error) return emptyState('⚠','Couldn’t load your jobs',esc(MYJOBS.error)+`<div style="margin-top:10px"><button class="btn-ghost" onclick="MYJOBS=null;go('myjobs')">Try again</button></div>`);
   if(!MYJOBS.linked) return myNotLinked('🧰 My jobs');
   const jobs=MYJOBS.jobs||[];
-  if(!jobs.length) return `<div class="sechead"><h3>🧰 My jobs</h3><span class="line"></span></div>`+emptyState('🧰','No jobs yet','Jobs appear here when the office adds you to a job’s team.');
+  if(!jobs.length) return `<div class="sechead"><h3>🧰 My jobs</h3><span class="line"></span></div>`+myPrefHtml()+emptyState('🧰','No jobs yet','Jobs appear here when the office adds you to a job’s team.');
   const grp=k=>jobs.filter(j=>myJobBucket(j)===k).sort((a,b)=>String(a.my_start||a.start_date||'').localeCompare(String(b.my_start||b.start_date||'')));
   const card=j=>`<div class="card" style="margin-bottom:10px;cursor:pointer" onclick="myJobView('${j.id}')"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <div style="flex:1;min-width:220px"><div style="font-weight:800">${esc(j.job_ref||'')} · ${esc(j.title||'')}</div>
@@ -1640,8 +1640,19 @@ function pageMyJobs(){
       ${j.rams?`<span class="chip grey">🦺 RAMS</span>`:''}<span class="muted">›</span></div></div>`;
   const sec=(t,list)=>list.length?`<div style="font-weight:700;margin:14px 0 8px">${t} <span class="muted" style="font-weight:500">${list.length}</span></div>${list.map(card).join('')}`:'';
   return `<div class="sechead"><h3>🧰 My jobs</h3><span class="sub">Jobs you’re on the team for</span><span class="line"></span><button class="btn-ghost" onclick="MYJOBS=null;go('myjobs')">Refresh</button></div>
+    ${myPrefHtml()}
     ${sec('On now',grp('now'))}${sec('Coming up',grp('upcoming'))}${sec('Finished',grp('past').reverse())}`;
 }
+/* summary emails: the engineer chooses how often */
+let MYPREF=null;
+function myPrefHtml(){ setTimeout(myPrefFill,0); return `<div class="card obform" style="margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px"><span style="font-size:13px">📧 <b>Email summaries</b> <span class="muted">– new jobs, date changes, RAMS to sign${'' }</span></span><span style="flex:1"></span><span id="myPrefBox" class="muted" style="font-size:12.5px">…</span></div>`; }
+async function myPrefFill(){
+  const box=el('myPrefBox'); if(!box) return;
+  if(MYPREF===null){ const r=await epCall({action:'getPrefs'}); MYPREF=r.ok?r.frequency:'both'; }
+  const b2=el('myPrefBox'); if(!b2) return;
+  b2.innerHTML=`<select id="myPref" style="width:auto;min-width:300px" onchange="myPrefSave(this.value)">${[['both','Daily (5pm, if anything new) and Friday look-ahead'],['daily','Daily only (5pm, if anything new)'],['weekly','Friday look-ahead only'],['off','Off']].map(o=>`<option value="${o[0]}" ${MYPREF===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select> <span id="myPrefMsg" class="savemsg"></span>`;
+}
+async function myPrefSave(f){ const r=await epCall({action:'setPrefs',frequency:f}); const m=el('myPrefMsg'); if(r.ok){ MYPREF=r.frequency; if(m){ m.textContent='✓ Saved'; m.className='savemsg ok'; } } else if(m){ m.textContent=r.message; m.className='savemsg err'; } }
 function myJobView(id){
   const j=(MYJOBS.jobs||[]).find(x=>x.id===id); if(!j) return;
   const s=j.site||{}, row=(l,v)=>v?`<tr><td class="muted" style="width:34%">${l}</td><td style="white-space:pre-wrap">${v}</td></tr>`:'';
@@ -10970,8 +10981,14 @@ async function pplLoginFill(){
   else body=`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;font-size:12.5px">${out.login.active?'<span class="chip green">Active</span>':'<span class="chip grey">Access removed</span>'} ${esc(out.email)} · last signed in ${out.login.last_sign_in?xoWhen(out.login.last_sign_in):'never'}</div>
       <button class="btn-ghost" style="padding:4px 9px" onclick="pplLoginPassword('${out.login.id}')">Reset password</button>
       ${out.login.active?`<button class="btn-ghost" style="padding:4px 9px;color:var(--red)" onclick="pplLoginAccess('${out.login.id}',false)">Remove access</button>`:`<button class="btn-ghost" style="padding:4px 9px" onclick="pplLoginAccess('${out.login.id}',true)">Restore access</button>`}</div>
+      <div style="margin-top:8px"><button class="btn-ghost" style="padding:4px 10px" onclick="pplDigestTest()">📧 Email them a summary now</button> <span class="muted" style="font-size:12px">They also get one automatically (weekdays 5pm if anything’s new, Fridays 3pm look-ahead) unless they switch it off.</span></div>
       <div class="muted" style="font-size:12px;margin-top:6px">They see <b>My jobs</b>, <b>My RAMS</b> and <b>My reports</b> for jobs whose team they’re on${w.worker_type==='self_employed'?', and <b>My POs &amp; invoices</b>':''}. If you change their email above, their login stops matching — make a new login with the new email.</div>`;
   box.innerHTML=head+pw+body+'<div class="savemsg" id="pplLoginMsg"></div>';
+}
+async function pplDigestTest(){
+  const w=pplRec(); if(!w||!confirm(`Email ${w.full_name} a summary of their jobs, RAMS to sign${w.worker_type==='self_employed'?' and invoices':''} now?`)) return;
+  const r=await epCall({action:'digestTest',workerId:w.id});
+  clSay('pplLoginMsg',r.ok?'✓ '+r.message:(r.message||'Not sent.'),r.ok?'ok':'err');
 }
 async function pplLoginCreate(){
   const w=pplRec(); if(!w||!confirm(`Create a platform login for ${w.full_name}?`)) return;
