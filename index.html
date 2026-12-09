@@ -1685,13 +1685,118 @@ function pageMyReports(){
 }
 function myRepView(type,id){
   const r=(MYREPS.reports||[]).find(x=>x.type===type&&x.id===id); if(!r) return;
-  const NAMES={work_completed:'Work completed',fault_description:'Fault',findings:'Findings',actions_taken:'Actions taken',work_planned_tomorrow:'Planned next',blockers:'Blockers',notes:'Notes',summary:'Summary',issues:'Issues'};
+  const fields=(r.fields&&r.fields.length)?r.fields:Object.entries(r.text||{}).map(([k,v])=>[k.replace(/_/g,' '),v]);
   const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
-  wrap.innerHTML=`<div class="modal" style="max-width:640px"><div class="modal-h"><h3>${esc(r.label)} · ${jobDate(r.date)}</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
-    <div class="modal-b"><div class="muted" style="font-size:12.5px;margin-bottom:10px">${esc(r.job_ref)}${r.job_title?' – '+esc(r.job_title):''}${r.site?' · '+esc(r.site):''}${r.engineer?' · '+esc(r.engineer):''}${r.my_hours?' · your hours '+esc(String(r.my_hours)):''}${r.progress!=null?' · '+esc(String(r.progress))+'% complete':''}</div>
-      ${Object.entries(r.text||{}).map(([k,v])=>`<h4 style="margin:10px 0 4px">${esc(NAMES[k]||k)}</h4><div style="white-space:pre-wrap;font-size:13.5px">${esc(v)}</div>`).join('')||'<div class="muted">No written details on this report.</div>'}</div>
+  wrap.innerHTML=`<div class="modal" style="max-width:760px"><div class="modal-h"><h3>${esc(r.label)} · ${jobDate(r.date)}</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b"><div class="muted" style="font-size:12.5px;margin-bottom:10px">${esc(r.job_ref)}${r.job_title?' – '+esc(r.job_title):''}${r.site?' · '+esc(r.site):''}${r.my_hours?' · your hours '+esc(String(r.my_hours)):''}</div>
+      ${fields.length?`<table class="tbl"><tbody>${fields.map(([k,v])=>`<tr><td class="muted" style="width:32%;vertical-align:top">${esc(k)}</td><td style="white-space:pre-wrap">${/^https?:\/\//.test(v)?`<a href="${esc(v)}" target="_blank" rel="noopener">Open</a>`:esc(v)}</td></tr>`).join('')}</tbody></table>`:'<div class="muted">No written details on this report.</div>'}
+      ${(r.photos||[]).length?`<h4 style="margin:14px 0 6px">Photos</h4><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px">${r.photos.map(u=>`<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" loading="lazy" style="width:100%;height:100px;object-fit:cover;border-radius:8px" alt=""></a>`).join('')}</div>`:''}</div>
     <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Close</button></div></div>`;
   document.body.appendChild(wrap);
+}
+
+/* ======================= THE ENGINEER: Job Photos, Risks, report context ======================= */
+let MYPHOTOS=null, MYPHOTOS_F='all', MYRISKS=null, ENGCTX=null;
+async function myPhotosLoad(){ const r=await epCall({action:'myPhotos'}); MYPHOTOS=r.ok?r:{error:r.message}; if(CURRENT==='jobphotos') go('jobphotos'); }
+function pageJobPhotos(){
+  if(PROFILE.role!=='engineer') return emptyState('🔒','Engineers only','');
+  if(MYPHOTOS===null){ myPhotosLoad(); return emptyState('⏳','Loading…',''); }
+  if(MYPHOTOS.error) return emptyState('⚠','Couldn’t load photos',esc(MYPHOTOS.error));
+  if(MYPHOTOS.linked===false) return myNotLinked('📷 Job Photos');
+  const jobs=MYPHOTOS.jobs||[], list=(MYPHOTOS.photos||[]).filter(p=>MYPHOTOS_F==='all'||p.job_id===MYPHOTOS_F);
+  const jref=id=>(jobs.find(j=>j.id===id)||{}).job_ref||'';
+  return `<div class="sechead"><h3>📷 Job Photos</h3><span class="sub">Photos from your jobs and their reports</span><span class="line"></span><button class="btn-ghost" onclick="MYPHOTOS=null;go('jobphotos')">Refresh</button></div>
+    <div class="card obform" style="margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px">
+      <select style="width:auto;min-width:220px" onchange="MYPHOTOS_F=this.value;go('jobphotos')"><option value="all">All my jobs</option>${jobs.map(j=>`<option value="${j.id}" ${MYPHOTOS_F===j.id?'selected':''}>${esc(j.job_ref)} · ${esc(j.title||'')}</option>`).join('')}</select>
+      <span style="flex:1"></span>${jobs.length?`<button class="btn" style="width:auto" onclick="jpAddForm()">＋ Add photos</button>`:''}</div>
+    ${list.length?`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px">${list.map(p=>`<a href="${esc(p.url)}" target="_blank" rel="noopener" class="card" style="padding:0;overflow:hidden;display:block;text-decoration:none">
+        ${p.type==='video'?`<video src="${esc(p.url)}" style="width:100%;height:130px;object-fit:cover;display:block" muted></video>`:`<img src="${esc(p.url)}" loading="lazy" style="width:100%;height:130px;object-fit:cover;display:block" alt="">`}
+        <div style="padding:6px 8px;font-size:11.5px" class="muted">${esc(jref(p.job_id))} · ${jobDate(String(p.at||'').slice(0,10))}<br>${esc(p.from)}</div></a>`).join('')}</div>`
+      :emptyState('📷','No photos yet',jobs.length?'Add photos of your work with “Add photos”, or they appear here from your reports.':'Photos appear once you’re on a job’s team.')}`;
+}
+function jpAddForm(){
+  const jobs=MYPHOTOS.jobs||[];
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
+  wrap.innerHTML=`<div class="modal" style="max-width:520px"><div class="modal-h"><h3>Add job photos</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b"><div class="fld"><label>Job <span class="req">*</span></label><select id="jp_job">${jobs.map(j=>`<option value="${j.id}" ${MYPHOTOS_F===j.id?'selected':''}>${esc(j.job_ref)} · ${esc(j.title||'')}</option>`).join('')}</select></div>
+      <div class="fld"><label>Photos or short videos</label><input id="jp_files" type="file" multiple accept="image/*,video/mp4,video/quicktime"></div>
+      <div class="muted" style="font-size:12px">Photos are kept with the job, and the office (and the client, on their Photo Evidence page) can see them.</div></div>
+    <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn" id="jpGo" style="width:auto" onclick="jpUpload()">Upload</button></div><div class="savemsg" id="saveMsg" style="padding-bottom:14px"></div></div>`;
+  document.body.appendChild(wrap);
+}
+async function jpUpload(){
+  const job=val('jp_job'), files=[...(el('jp_files').files||[])];
+  if(!files.length) return msg('Choose the photos to upload.','err');
+  const big=files.find(f=>f.size>50*1024*1024); if(big) return msg(`${big.name} is over 50 MB.`,'err');
+  el('jpGo').disabled=true; let n=0;
+  for(const f of files){
+    msg(`Uploading ${++n} of ${files.length}…`);
+    const r=await epCall({action:'photoUploadUrl',job_id:job,name:f.name});
+    if(!r.ok){ el('jpGo').disabled=false; return msg(r.message,'err'); }
+    const u=await sb.storage.from('evidence').uploadToSignedUrl(r.path,r.token,f,{contentType:f.type||undefined});
+    if(u.error){ el('jpGo').disabled=false; return msg('Upload failed: '+u.error.message,'err'); }
+    const a=await epCall({action:'addPhoto',job_id:job,path:r.path});
+    if(!a.ok){ el('jpGo').disabled=false; return msg(a.message,'err'); }
+  }
+  closeForm(); MYPHOTOS=null; go('jobphotos');
+}
+async function myRisksLoad(){ const r=await epCall({action:'myRisks'}); MYRISKS=r.ok?r:{error:r.message}; if(CURRENT==='myrisks') go('myrisks'); }
+function pageMyRisks(){
+  if(PROFILE.role!=='engineer') return emptyState('🔒','Engineers only','');
+  if(MYRISKS===null){ myRisksLoad(); return emptyState('⏳','Loading…',''); }
+  if(MYRISKS.error) return emptyState('⚠','Couldn’t load risks',esc(MYRISKS.error));
+  if(MYRISKS.linked===false) return myNotLinked('⚠ Risk Register');
+  const jobs=MYRISKS.jobs||[], risks=MYRISKS.risks||[], jref=id=>(jobs.find(j=>j.id===id)||{}).job_ref||'';
+  const lv=l=>{ const c={Critical:'red',High:'amber',Medium:'cyan',Low:'grey'}[l]||'grey'; return `<span class="chip ${c}">${esc(l||'—')}</span>`; };
+  const st=s=>{ const x=(typeof RISK_ST!=='undefined'&&RISK_ST[s])||[s,'grey']; return `<span class="chip ${x[1]}">${esc(x[0])}</span>`; };
+  const open=risks.filter(r=>r.status!=='closed'), closed=risks.filter(r=>r.status==='closed');
+  const row=r=>`<tr><td>${lv(r.level)}</td><td><b>${esc(r.title)}</b>${r.description?`<div class="muted" style="font-size:12px;white-space:pre-wrap">${esc(r.description)}</div>`:''}${r.mitigation?`<div style="font-size:12px;margin-top:3px"><b>Action:</b> ${esc(r.mitigation)}</div>`:''}${r.close_note?`<div style="font-size:12px;margin-top:3px"><b>Closed:</b> ${esc(r.close_note)}</div>`:''}</td>
+      <td>${esc(jref(r.job_id))}</td><td>${st(r.status)}</td><td style="font-size:12px">${r.owner?esc(r.owner):''}${r.due?`<div class="muted">due ${jobDate(r.due)}</div>`:''}</td><td style="font-size:12px">${jobDate(String(r.at||'').slice(0,10))}</td></tr>`;
+  return `<div class="sechead"><h3>⚠ Risk Register</h3><span class="sub">Risks on your jobs</span><span class="line"></span>${jobs.length?`<button class="addbtn" onclick="mrAddForm()">＋ Raise a risk</button>`:''}</div>
+    <div class="card" style="overflow-x:auto;margin-bottom:12px"><h4 style="margin:0 0 8px">Open <span class="muted" style="font-weight:500">${open.length}</span></h4>${open.length?`<table class="tbl"><thead><tr><th>Level</th><th>Risk</th><th>Job</th><th>Status</th><th>Owner</th><th>Raised</th></tr></thead><tbody>${open.map(row).join('')}</tbody></table>`:'<div class="muted">No open risks on your jobs.</div>'}</div>
+    ${closed.length?`<div class="card" style="overflow-x:auto"><h4 style="margin:0 0 8px">Closed <span class="muted" style="font-weight:500">${closed.length}</span></h4><table class="tbl"><tbody>${closed.slice(0,50).map(row).join('')}</tbody></table></div>`:''}`;
+}
+function mrAddForm(){
+  const jobs=MYRISKS.jobs||[];
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
+  wrap.innerHTML=`<div class="modal" style="max-width:560px"><div class="modal-h"><h3>Raise a risk</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b"><div class="frow"><div class="fld" style="flex:2"><label>Job <span class="req">*</span></label><select id="mr_job">${jobs.map(j=>`<option value="${j.id}">${esc(j.job_ref)} · ${esc(j.title||'')}</option>`).join('')}</select></div>
+        <div class="fld"><label>Level</label><select id="mr_level">${['Low','Medium','High','Critical'].map(l=>`<option ${l==='Medium'?'selected':''}>${l}</option>`).join('')}</select></div></div>
+      <div class="fld"><label>The risk <span class="req">*</span></label><input id="mr_title" placeholder="e.g. Forklift traffic crossing the work area"></div>
+      <div class="fld"><label>Details</label><textarea id="mr_desc" rows="3" placeholder="What could happen, where, when"></textarea></div>
+      <div class="fld"><label>What should be done about it?</label><textarea id="mr_mit" rows="2" placeholder="e.g. Barrier off the crossing, banksman during deliveries"></textarea></div>
+      <div class="muted" style="font-size:12px">It goes on the risk register for the job and the project owner is emailed. If it’s an immediate danger, stop work and phone the site manager first.</div></div>
+    <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn" id="mrGo" style="width:auto" onclick="mrSave()">Raise risk</button></div><div class="savemsg" id="saveMsg" style="padding-bottom:14px"></div></div>`;
+  document.body.appendChild(wrap);
+}
+async function mrSave(){
+  if(!val('mr_title')) return msg('Describe the risk in a few words.','err');
+  el('mrGo').disabled=true;
+  const r=await epCall({action:'addRisk',job_id:val('mr_job'),level:val('mr_level'),title:val('mr_title'),description:(el('mr_desc')||{}).value||'',mitigation:(el('mr_mit')||{}).value||''});
+  if(!r.ok){ el('mrGo').disabled=false; return msg(r.message,'err'); }
+  closeForm(); alert(r.message); MYRISKS=null; go('myrisks');
+}
+/* report pages: the engineer picks one of their jobs first (it sets the client) */
+const ENG_RPT_PAGES={callouts:'Call-out report',shifts:'Shift report',installs:'Install report'};
+function engRptGate(page){
+  if(PROFILE.role!=='engineer'||!ENG_RPT_PAGES[page]) return null;
+  if(ENGCTX && CLIENT && CLIENT.id===ENGCTX.client) return null;
+  if(MYJOBS===null){ myJobsLoad().then(()=>{ if(CURRENT===page) go(page); }); return emptyState('⏳','Loading your jobs…',''); }
+  const jobs=(MYJOBS&&MYJOBS.jobs||[]).filter(j=>myJobBucket(j)!=='past');
+  return `<div class="sechead"><h3>${esc(ENG_RPT_PAGES[page])}s</h3><span class="sub">Which job is this for?</span><span class="line"></span></div>
+    ${jobs.length?jobs.map(j=>`<div class="card" style="margin-bottom:8px;cursor:pointer;display:flex;gap:10px;align-items:center" onclick="engPickJob('${j.id}','${page}')"><div style="flex:1"><b>${esc(j.job_ref)} · ${esc(j.title||'')}</b><div class="muted" style="font-size:12.5px">${esc(j.client)}${j.site?' · '+esc(j.site.name||''):''}</div></div><span class="muted">›</span></div>`).join('')
+      :emptyState('🧰','No current jobs','Reports are written against a job you’re on. Ask the office to add you to the job’s team.')}`;
+}
+async function engPickJob(jobId, page){
+  const j=(MYJOBS.jobs||[]).find(x=>x.id===jobId); if(!j) return;
+  const c=(CLIENTS||[]).find(x=>x.id===j.client_id);
+  if(!c) return alert('This job’s client isn’t available to your login. Please ask the office.');
+  CLIENT=c; ENGCTX={job:j.id, client:c.id, ref:j.job_ref, title:j.title, clientName:c.name};
+  await loadClientData(); go(page);
+}
+function engCtxBar(page){
+  if(PROFILE.role!=='engineer'||!ENG_RPT_PAGES[page]||!ENGCTX) return '';
+  return `<div class="card" style="margin-bottom:12px;padding:10px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="font-size:13px">Reporting for <b>${esc(ENGCTX.ref)}</b> · ${esc(ENGCTX.title||'')} · ${esc(ENGCTX.clientName)}</span><span style="flex:1"></span><button class="btn-ghost" style="padding:4px 10px" onclick="ENGCTX=null;go('${page}')">Change job</button></div>`;
 }
 
 /* ============ SETUP SCREEN (config not filled in yet) ============ */
@@ -1772,6 +1877,10 @@ async function startApp(){
     await loadSupplierData();
     renderShell();
     go('sup_home');
+  } else if(PROFILE.role==='engineer'){
+    renderShell();
+    if(CLIENT) await loadClientData();
+    go('myjobs');
   } else if(CLIENT){
     renderShell();
     await loadClientData(); go('overview');
@@ -1994,7 +2103,18 @@ function renderShell(){
       <button class="nav-btn" data-page="requests"><span class="ic">📋</span> Work Requests</button>
       <button class="nav-btn" data-page="quotes"><span class="ic">📝</span> Quote Requests</button>
       <button class="nav-btn" data-page="analytics"><span class="ic">📊</span> Analytics</button>`;
-  const staffNav = (!isOffice && !isClient && !isSupplier) ? `
+  const staffNav = (!isOffice && !isClient && !isSupplier && PROFILE.role==='engineer') ? `
+      <div class="navlabel">My work</div>
+      <button class="nav-btn" data-page="myjobs"><span class="ic">🧰</span> My jobs</button>
+      <button class="nav-btn" data-page="jobphotos"><span class="ic">📷</span> Job Photos</button>
+      <button class="nav-btn" data-page="myrams"><span class="ic">🦺</span> My RAMS</button>
+      <button class="nav-btn" data-page="myreports"><span class="ic">📝</span> My reports</button>
+      <button class="nav-btn" data-page="myrisks"><span class="ic">⚠</span> Risk Register</button>
+      <button class="nav-btn" data-page="myinv"><span class="ic">🧾</span> My POs &amp; invoices</button>
+      <div class="navlabel">Write a report</div>
+      <button class="nav-btn" data-page="callouts"><span class="ic">🔧</span> Call-Out Reports</button>
+      <button class="nav-btn" data-page="shifts"><span class="ic">🗓</span> Shift Reports</button>
+      <button class="nav-btn" data-page="installs"><span class="ic">🔩</span> Install Reports</button>` : (!isOffice && !isClient && !isSupplier) ? `
       ${PROFILE.role==='engineer'?`<div class="navlabel">My work</div><button class="nav-btn" data-page="myjobs"><span class="ic">🧰</span> My jobs</button><button class="nav-btn" data-page="myrams"><span class="ic">🦺</span> My RAMS</button><button class="nav-btn" data-page="myreports"><span class="ic">📝</span> My reports</button><button class="nav-btn" data-page="myinv"><span class="ic">🧾</span> My POs &amp; invoices</button>`:''}
       <div class="navlabel">Programme</div>
       <button class="nav-btn active" data-page="overview"><span class="ic">◫</span> Overview</button>
@@ -2032,9 +2152,9 @@ function renderShell(){
       ${(isAdmin && SUPPREVIEW)?`<div class="previewbar supplier"><span>🚚 Viewing as supplier:</span>${SUPPLIERS.length>1?`<select onchange="enterSupplierPreview(this.value)">${SUPPLIERS.map(x=>`<option value="${x.id}" ${x.id===SUPPREVIEW?'selected':''}>${esc(x.name)}</option>`).join('')}</select>`:`<b>${esc(SUPPLIER?SUPPLIER.name:'')}</b>`}<span class="spacer"></span><button onclick="setView('internal')">✕ Exit preview</button></div>`:''}
       <div class="topbar">
         <button class="hamburger" onclick="document.body.classList.toggle('nav-open')">☰</button>
-        <div class="tbtitle"><div class="crumb">${esc(isSupplier?(SUPPLIER?SUPPLIER.name:'Supplier'):(CLIENT?CLIENT.name:'No client'))}</div><h2 id="pageTitle">Programme Overview</h2></div>
+        <div class="tbtitle"><div class="crumb">${esc(isSupplier?(SUPPLIER?SUPPLIER.name:'Supplier'):PROFILE.role==='engineer'?'Mercury':(CLIENT?CLIENT.name:'No client'))}</div><h2 id="pageTitle">Programme Overview</h2></div>
         <div class="spacer"></div>
-        ${(!isAdmin && !isSupplier && !isClient && CLIENTS.length>1)?`<select class="cli-select" id="cliSelect">${activeClients().map(c=>`<option value="${c.id}" ${CLIENT&&c.id===CLIENT.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`:''}
+        ${(!isAdmin && !isSupplier && !isClient && PROFILE.role!=='engineer' && CLIENTS.length>1)?`<select class="cli-select" id="cliSelect">${activeClients().map(c=>`<option value="${c.id}" ${CLIENT&&c.id===CLIENT.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`:''}
         ${isOffice?`<span class="viewbadge internal" title="You are in the Mercury internal view">🛠 Internal</span>`:''}
         ${VIEW!=='client'?`<button class="theme-toggle" onclick="toggleTheme()" title="Light / dark mode">🌓</button>`:''}
         <div class="notifwrap" id="notifWrap">${bellHtml()}</div>
@@ -6183,7 +6303,7 @@ async function ntfRemove(id){
 /* Pages that still show the client picked in the side menu (release 9) */
 const CLIENT_SCOPED_PAGES=['sites','schedule','rota','teams','callouts','shifts','installs','gallery','project','documents','notify','quotes','requests','reports','overview','completed','checkins'];
 const TITLES={hq:'HQ — Business Overview',digest:'Daily Digest',clients:'Clients',jobs:'Job Status — Mobilisation Control',completed:'Completed Works',crm:'Pipeline',pipeline:'Pipeline',command:'Command Centre',checkins:'Site Check-ins',engineers:'Engineers',personrec:'Engineer',compliance:'Compliance — Expiries & Right to Work',overview:'Programme Overview',sites:'Progress',schedule:'Schedule',rota:'Shift Rota',teams:'Site Team Profiles',installs:'Install Reports',risks:'Risk Register',callouts:'Call-Out Reports',shifts:'Shift Reports',reports:'Activity Feed',gallery:'Photo Evidence',analytics:'Analytics & Insights',documents:'Documents',notify:'Email Updates',project:'Project Plan',requests:'Work Requests',quotes:'Quote Requests',quality:'Quality & Handover',suppliers:'Suppliers — Labour Partners',finance:'Profit & Margins',sup_home:'Dashboard',sup_engineers:'Engineers',sup_jobs:'Bookings',sup_timesheets:'Timesheets',sup_feedback:'Performance & Feedback',sup_docs:'Compliance & Documents'};
-TITLES.enginv='Engineer invoices'; TITLES.myinv='My POs & invoices'; TITLES.myjobs='My jobs'; TITLES.myreports='My reports';
+TITLES.enginv='Engineer invoices'; TITLES.myinv='My POs & invoices'; TITLES.myjobs='My jobs'; TITLES.myreports='My reports'; TITLES.jobphotos='Job Photos'; TITLES.myrisks='Risk Register';
 function go(page){
   CURRENT=page;
   document.querySelectorAll('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
@@ -6192,6 +6312,9 @@ function go(page){
   try{ if(PROFILE && PROFILE.role==='admin' && VIEW!=='client' && !SUPPREVIEW){ const cr=document.querySelector('.topbar .crumb');
     if(cr) cr.textContent = CLIENT_SCOPED_PAGES.includes(page) && CLIENT ? CLIENT.name : 'Mercury'; } }catch(e){}
   let html='';
+  // engineers: report pages first ask which of their jobs it's for (that sets the client)
+  const engGate=PROFILE&&PROFILE.role==='engineer'?engRptGate(page):null;
+  if(engGate!==null){ el('content').innerHTML=engGate; return; }
   try{
     if(page==='hq')html=(PROFILE.role==='admin'?pageHQ2():pageHQ());
     else if(page==='digest')html=(PROFILE.role==='admin'?pageDigest2():pageDigest());
@@ -6203,6 +6326,8 @@ function go(page){
     else if(page==='myrams')html=pageMyRams();
     else if(page==='myinv')html=pageMyInv();
     else if(page==='myjobs')html=pageMyJobs();
+    else if(page==='jobphotos')html=pageJobPhotos();
+    else if(page==='myrisks')html=pageMyRisks();
     else if(page==='myreports')html=pageMyReports();
     else if(page==='enginv')html=pageEngInv();
     else if(page==='sup_pos')html=pageSupPOs();
@@ -6251,6 +6376,7 @@ function go(page){
     else if(page==='clientrec')html=pageClientRec();
     else if(page==='quality')html=pageQuality();
   }catch(e){ html=emptyState('⚠','Something went wrong drawing this page',esc(e.message)); }
+  if(PROFILE&&PROFILE.role==='engineer') html=engCtxBar(page)+html;
   el('content').innerHTML=html;
   Object.values(charts).forEach(c=>{try{c.destroy()}catch(e){}});charts={};
   buildCharts(page);
@@ -11325,6 +11451,7 @@ async function rptInit(type, rec){
     <div id="rptNone" class="note" style="display:${none&&!cur?'':'none'};font-size:12px">The report will be flagged <b>Needs a job</b> until the office links it.</div>
     ${hoursHtml}`;
   if(!RPT.edit) rptAddRow();
+  if(PROFILE.role==='engineer' && ENGCTX && !cur && el('f_job') && [...el('f_job').options].some(o=>o.value===ENGCTX.job)){ el('f_job').value=ENGCTX.job; try{ rptJobPicked(); }catch(e){} }
 }
 function rptPerson(id){ const p=(RPT.people||[]).find(x=>x.id===id); return p?p.name:'—'; }
 function rptAddRow(wid, hrs){
