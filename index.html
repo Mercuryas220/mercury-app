@@ -1250,34 +1250,53 @@ async function eiSubmit(){
 }
 /* self-billing: the invoice PDF, made here and kept with the invoice */
 async function eiSelfBillPdf(r, p, lines, expenses, n){
-  if(!window.jspdf) throw new Error('PDF tool not loaded');
-  const s=MYINV.supplier, cur=p.currency, {jsPDF}=window.jspdf, doc=new jsPDF({unit:'pt',format:'a4'});
-  const L=48; let y=60; const W=doc.internal.pageSize.getWidth();
-  doc.setFontSize(18); doc.text('SELF-BILLING INVOICE',L,y); y+=26;
-  doc.setFontSize(10);
-  const kv=(k,v)=>{ doc.setFont(undefined,'bold'); doc.text(k,L,y); doc.setFont(undefined,'normal'); doc.text(String(v||''),L+130,y); y+=15; };
-  kv('Invoice number',r.invoice_no); kv('Invoice date',jobDate(ymd(new Date()))); kv('Purchase order',p.po_ref); kv('Job',`${p.job_ref} – ${p.job_title}`.slice(0,70));
-  y+=8; doc.setFont(undefined,'bold'); doc.text('Supplier',L,y); doc.text('Customer',W/2,y); doc.setFont(undefined,'normal'); y+=14;
-  const sup=[s.name,...String(s.address||'').split(/\n|,\s*/).filter(Boolean).slice(0,4),s.vatNo?'VAT no. '+s.vatNo:''].filter(Boolean);
-  const cus=['Mercury Automated Solutions'];
-  for(let k=0;k<Math.max(sup.length,cus.length);k++){ if(sup[k]) doc.text(sup[k],L,y); if(cus[k]) doc.text(cus[k],W/2,y); y+=13; }
-  y+=12; doc.setFont(undefined,'bold'); doc.text('Description',L,y); doc.text('Amount',W-L,y,{align:'right'}); doc.setFont(undefined,'normal'); y+=6; doc.line(L,y,W-L,y); y+=14;
-  const row=(d,a)=>{ const t=doc.splitTextToSize(d,W-2*L-90); doc.text(t,L,y); doc.text(jobMoney(a,cur),W-L,y,{align:'right'}); y+=13*t.length+3; };
-  lines.forEach(l=>{ const pl=p.lines.find(x=>x.id===l.po_line_id)||{}; row(pl.description||'PO line',l.amount); });
-  expenses.forEach(x=>row(`Expense – ${(EI_EXP.find(e=>e[0]===x.category)||['',''])[1]}${x.description?': '+x.description:''}`,x.amount));
-  y+=4; doc.line(L,y,W-L,y); y+=16;
-  const tot=(k,v)=>{ doc.text(k,W-L-150,y); doc.text(jobMoney(v,cur),W-L,y,{align:'right'}); y+=15; };
-  tot('Net',n.net); tot(s.vat==='standard'?'VAT 20%':'VAT',n.vat); doc.setFont(undefined,'bold'); tot('Total',n.net+n.vat); doc.setFont(undefined,'normal');
-  y+=10; doc.setFontSize(8.5);
-  const notes=[`This is a self-billed invoice issued by Mercury Automated Solutions on behalf of ${s.name} under a self-billing agreement.`,
-    s.vat==='standard'?'The VAT shown is your output tax due to HMRC.':s.vat==='reverse_charge'?'Reverse charge: customer to account to HMRC for the VAT (domestic reverse charge for building and construction services).':'The supplier is not VAT registered, so no VAT is charged.',
-    `Payment terms: ${s.terms} days from the invoice date.`];
-  notes.forEach(t=>{ const tl=doc.splitTextToSize(t,W-2*L); doc.text(tl,L,y); y+=11*tl.length+3; });
-  const blob=doc.output('blob'), file=new File([blob],`${r.invoice_no}.pdf`,{type:'application/pdf'});
+  const blob=sbInvoicePdf({inv:r, po:p, lines, expenses, n, s:MYINV.supplier, date:ymd(new Date())});
+  const file=new File([blob],`${r.invoice_no}.pdf`,{type:'application/pdf'});
   const u=await eiUpload(file,'uploadUrl');
   const a=await epCall({action:'attachPdf',id:r.id,path:u.path,name:file.name});
   if(!a.ok) throw new Error(a.message);
-  try{ doc.save(`${r.invoice_no}.pdf`); }catch(e){}
+  try{ const x=document.createElement('a'); x.href=URL.createObjectURL(blob); x.download=file.name; document.body.appendChild(x); x.click(); x.remove(); }catch(e){}
+}
+/* the self-billed invoice on Mercury letterhead (what the self-billing agreement promises) */
+function sbInvoicePdf(o){
+  if(!window.jspdf) throw new Error('The PDF tool hasn’t loaded. Please refresh the page and try again.');
+  const {jsPDF}=window.jspdf, doc=new jsPDF({unit:'pt',format:'a4'});
+  const W=doc.internal.pageSize.getWidth(), H=doc.internal.pageSize.getHeight(), L=50, R=W-50;
+  const s=o.s||{}, p=o.po, cur=p.currency||'GBP', due=(()=>{ const d=new Date(o.date+'T12:00:00'); d.setDate(d.getDate()+(Number(s.terms)||30)); return ymd(d); })();
+  const navy=[31,47,69], grey=[107,123,140], green=[45,179,106];
+  const frame=()=>{ try{ doc.addImage(SBA_LOGO,'JPEG',R-150,26,150,58); }catch(e){}
+    doc.setFont('helvetica','normal'); doc.setFontSize(7); doc.setTextColor(60,60,60); SBA_FOOT.forEach((t,i)=>doc.text(t,W/2,H-40+i*9,{align:'center'})); };
+  frame();
+  let y=112;
+  doc.setFont('helvetica','bold'); doc.setFontSize(20); doc.setTextColor(...navy); doc.text('SELF-BILLED INVOICE',L,y);
+  doc.setFontSize(8.5); doc.setTextColor(...green); doc.text('Issued by the customer under a self-billing agreement',L,y+14);
+  doc.setDrawColor(205,239,217); doc.setLineWidth(1); doc.line(L,y+24,R,y+24); y+=44;
+  // key facts (right) and parties (left)
+  const kv=[['Invoice number',o.inv.invoice_no],['Invoice date',jobDate(o.date)],['Payment due',jobDate(due)],['Purchase order',p.po_ref],['Job',`${p.job_ref||''}${p.job_title?' – '+p.job_title:''}`],['Agreement ref.',s.sbRef||'—']];
+  doc.setFontSize(9);
+  let ky=y; kv.forEach(x=>{ doc.setFont('helvetica','bold'); doc.setTextColor(...grey); doc.text(x[0].toUpperCase(),W/2+20,ky); doc.setFont('helvetica','normal'); doc.setTextColor(30,30,30); const t=doc.splitTextToSize(String(x[1]||''),R-(W/2+115)).slice(0,2); doc.text(t,W/2+115,ky); ky+=15+(t.length-1)*11; });
+  const block=(title,rows,yy)=>{ doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.setTextColor(...grey); doc.text(title,L,yy); yy+=13; doc.setFontSize(9.5); doc.setTextColor(30,30,30);
+    rows.filter(Boolean).forEach((t,k)=>{ doc.setFont('helvetica',k===0?'bold':'normal'); doc.splitTextToSize(String(t),W/2-L-20).forEach(l=>{ doc.text(l,L,yy); yy+=12; }); }); return yy; };
+  let ly=block('SUPPLIER (THE SUBCONTRACTOR)',[s.name,...String(s.address||'').split(/\n|,\s*/).filter(Boolean).slice(0,4),s.utr?'UTR '+s.utr:'',s.vatNo?'VAT no. '+s.vatNo:'Not VAT registered'],y);
+  ly=block('CUSTOMER',[SBA_MERC.name,'Green Acres Cottage, Redruth, Carnmenellis,','Cornwall, TR16 6NY','VAT no. '+SBA_MERC.vat,'Company no. '+SBA_MERC.no],ly+8);
+  y=Math.max(ly,ky)+14;
+  // lines
+  doc.setFillColor(238,249,247); doc.rect(L,y-11,R-L,18,'F'); doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(...navy);
+  doc.text('Description',L+6,y+1); doc.text('Amount',R-6,y+1,{align:'right'}); y+=20; doc.setTextColor(30,30,30); doc.setFont('helvetica','normal');
+  const row=(d,a)=>{ const t=doc.splitTextToSize(d,R-L-110); if(y+13*t.length>H-120){ doc.addPage(); frame(); y=112; } doc.text(t,L+6,y); doc.text(jobMoney(a,cur),R-6,y,{align:'right'}); y+=13*t.length+4; doc.setDrawColor(235,240,244); doc.line(L,y-8,R,y-8); y+=2; };
+  o.lines.forEach(l=>{ const pl=(p.lines||[]).find(x=>x.id===l.po_line_id)||{}; row(pl.description||'PO line',l.amount); });
+  (o.expenses||[]).forEach(x=>row(`Expense – ${((typeof EI_EXP!=='undefined'?EI_EXP:[]).find(e=>e[0]===x.category)||['',x.category||''])[1]}${x.description?': '+x.description:''}`,x.amount));
+  y+=6; const vatLabel=s.vat==='standard'?'VAT @ 20%':s.vat==='reverse_charge'?'VAT (reverse charge)':'VAT';
+  [['Net',o.n.net],[vatLabel,o.n.vat],['Total',o.n.net+o.n.vat]].forEach((x,i)=>{ const last=i===2; if(last){ y+=4; doc.setDrawColor(...navy); doc.line(R-200,y-12,R,y-12); }
+    doc.setFont('helvetica',last?'bold':'normal'); doc.setFontSize(last?11:9.5); doc.text(x[0],R-200,y); doc.text(jobMoney(x[1],cur),R-6,y,{align:'right'}); y+=last?18:14; });
+  // notes
+  y+=10; doc.setFontSize(8.5); doc.setTextColor(...grey); doc.setFont('helvetica','normal');
+  const notes=[`This self-billed invoice was issued by ${SBA_MERC.name} on behalf of ${s.name} under a self-billing agreement${s.sbRef?' ('+s.sbRef+')':''}. The supplier must not issue their own invoice for these supplies.`,
+    s.vat==='standard'?'The VAT shown is the supplier’s output tax, due to HMRC.':s.vat==='reverse_charge'?'Reverse charge: customer to account to HMRC for the VAT (domestic reverse charge for building and construction services). VAT shown is £0.00.':'The supplier is not VAT registered, so no VAT is charged.',
+    'Where the work falls under the Construction Industry Scheme, CIS deductions are made at payment and shown on the monthly payment and deduction statement.',
+    `Payment terms: ${s.terms||30} days from the invoice date. Please tell Mercury within 14 days if anything on this invoice is wrong.`];
+  notes.forEach(t=>{ const tl=doc.splitTextToSize(t,R-L); doc.text(tl,L,y); y+=10.5*tl.length+4; });
+  return doc.output('blob');
 }
 
 /* ======================= STAFF: Engineer invoices ======================= */
