@@ -1117,7 +1117,10 @@ async function eiUpload(file, actionPrefix, extra){
 
 /* ======================= THE ENGINEER: My POs & invoices ======================= */
 let MYINV=null;
-async function myInvLoad(){ const r=await epCall({action:'me'}); MYINV=r.ok?r:{error:r.message}; if(CURRENT==='myinv') go('myinv'); }
+async function myInvLoad(){ const r=await epCall({action:'me'}); MYINV=r.ok?r:{error:r.message}; engInvNav(); if(CURRENT==='myinv') go('myinv'); }
+/* "My POs & invoices" only shows for self-employed engineers who invoice Mercury themselves.
+   Employed and agency engineers never see it (the server also refuses them: an agency's POs and bills are never shown). */
+function engInvNav(){ const b=document.getElementById('navMyInv'); if(b) b.style.display=(MYINV&&MYINV.linked)?'':'none'; }
 function pageMyInv(){
   if(PROFILE.role!=='engineer') return emptyState('🔒','Engineers only','This page is for engineers’ own logins.');
   if(MYINV===null){ myInvLoad(); return emptyState('⏳','Loading…',''); }
@@ -1912,6 +1915,10 @@ function tmSettingsCard(){
    RAMS and reports are narrowed here to the ones they can see. Read-only: nothing
    can be submitted, signed or changed while previewing. */
 let ENGPREVIEW=null;
+(function(){ const o=window.renderShell; if(typeof o!=='function') return;
+  window.renderShell=function(){ const out=o.apply(this,arguments);
+    try{ if(PROFILE&&PROFILE.role==='engineer'){ if(MYINV===null) myInvLoad(); else engInvNav(); } }catch(e){}
+    return out; }; })();
 async function enterEngineerPreview(wid){
   if(!PROFILE||PROFILE.role!=='admin') return;
   try{ await poEnsurePerms(); }catch(e){}
@@ -2311,12 +2318,12 @@ function renderShell(){
       <button class="nav-btn" data-page="jobphotos"><span class="ic">📷</span> Job Photos</button>
       <button class="nav-btn" data-page="myrams"><span class="ic">🦺</span> My RAMS</button>
       <button class="nav-btn" data-page="myrisks"><span class="ic">⚠</span> Risk Register</button>
-      <button class="nav-btn" data-page="myinv"><span class="ic">🧾</span> My POs &amp; invoices</button>
+      <button class="nav-btn" data-page="myinv" id="navMyInv" style="${MYINV&&MYINV.linked?'':'display:none'}"><span class="ic">🧾</span> My POs &amp; invoices</button>
       <div class="navlabel">Write a report</div>
       <button class="nav-btn" data-page="callouts"><span class="ic">🔧</span> Call-Out Reports</button>
       <button class="nav-btn" data-page="shifts"><span class="ic">🗓</span> Shift Reports</button>
       <button class="nav-btn" data-page="installs"><span class="ic">🔩</span> Install Reports</button>` : (!isOffice && !isClient && !isSupplier) ? `
-      ${PROFILE.role==='engineer'?`<div class="navlabel">My work</div><button class="nav-btn" data-page="myjobs"><span class="ic">🧰</span> My jobs</button><button class="nav-btn" data-page="myrams"><span class="ic">🦺</span> My RAMS</button><button class="nav-btn" data-page="myreports"><span class="ic">📝</span> My reports</button><button class="nav-btn" data-page="myinv"><span class="ic">🧾</span> My POs &amp; invoices</button>`:''}
+      ${PROFILE.role==='engineer'?`<div class="navlabel">My work</div><button class="nav-btn" data-page="myjobs"><span class="ic">🧰</span> My jobs</button><button class="nav-btn" data-page="myrams"><span class="ic">🦺</span> My RAMS</button><button class="nav-btn" data-page="myreports"><span class="ic">📝</span> My reports</button><button class="nav-btn" data-page="myinv" id="navMyInv" style="${MYINV&&MYINV.linked?'':'display:none'}"><span class="ic">🧾</span> My POs &amp; invoices</button>`:''}
       <div class="navlabel">Programme</div>
       <button class="nav-btn active" data-page="overview"><span class="ic">◫</span> Overview</button>
       <button class="nav-btn" data-page="sites"><span class="ic">▦</span> Sites &amp; Progress</button>
@@ -11317,7 +11324,7 @@ async function pplLoginFill(){
       <button class="btn-ghost" style="padding:4px 9px" onclick="pplLoginPassword('${out.login.id}')">Reset password</button>
       ${out.login.active?`<button class="btn-ghost" style="padding:4px 9px;color:var(--red)" onclick="pplLoginAccess('${out.login.id}',false)">Remove access</button>`:`<button class="btn-ghost" style="padding:4px 9px" onclick="pplLoginAccess('${out.login.id}',true)">Restore access</button>`}</div>
       <div style="margin-top:8px"><button class="btn-ghost" style="padding:4px 10px" onclick="pplDigestTest()">📧 Email them a summary now</button> <span class="muted" style="font-size:12px">They also get one automatically (weekdays 5pm if anything’s new, Fridays 3pm look-ahead) unless they switch it off.</span></div>
-      <div class="muted" style="font-size:12px;margin-top:6px">They see <b>My jobs</b>, <b>Job Photos</b>, <b>My RAMS</b>, the <b>Risk Register</b> and their reports for jobs whose team they’re on${w.worker_type==='self_employed'?', and <b>My POs &amp; invoices</b>':''}. Use <b>👁 View as engineer</b> at the top to see it as they do. If you change their email above, their login stops matching — make a new login with the new email.</div>`;
+      <div class="muted" style="font-size:12px;margin-top:6px">They see <b>My jobs</b>, <b>Job Photos</b>, <b>My RAMS</b>, the <b>Risk Register</b> and their reports for jobs whose team they’re on${w.worker_type==='self_employed'?', and <b>My POs &amp; invoices</b>':'. They never see POs, invoices or what anyone is paid'}. Use <b>👁 View as engineer</b> at the top to see it as they do. If you change their email above, their login stops matching — make a new login with the new email.</div>`;
   box.innerHTML=head+pw+body+'<div class="savemsg" id="pplLoginMsg"></div>';
 }
 async function pplDigestTest(){
