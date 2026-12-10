@@ -1392,9 +1392,9 @@ function pplInvHtml(){
   return `<div class="row2"><div class="card"><h4 style="margin:0 0 8px">Company &amp; payment</h4>
       <div style="font-size:13px;margin-bottom:10px">Invoices as <a href="#" onclick="event.preventDefault();openSupplierRecord('${s.id}')"><b>${esc(s.name||'supplier')}</b></a> · raise their POs against this supplier.</div>
       <div class="frow"><div class="fld"><label>Payment terms (days)</label><input type="number" min="0" max="365" id="pi_terms" value="${s.payment_terms_days??''}" placeholder="30" ${canEdit?'':'disabled'}><div class="muted" style="font-size:11.5px;margin-top:3px">Blank = 30 days. Sets the “payment due” date and the due date on the bill in Xero.</div></div>
-        <div class="fld"><label>Self-billing</label><label style="display:flex;gap:7px;align-items:center;font-weight:400;font-size:13px"><input type="checkbox" id="pi_sb" ${s.self_billing?'checked':''} ${canEdit?'':'disabled'} style="width:auto" onchange="el('pi_sbw').style.display=this.checked?'':'none'"> Mercury can self-bill them</label>
+        <div class="fld"><label>Self-billing</label><label style="display:flex;gap:7px;align-items:center;font-weight:400;font-size:13px"><input type="checkbox" id="pi_sb" ${s.self_billing?'checked':''} ${canEdit&&(s.self_billing||sbaValid(s))?'':'disabled'} style="width:auto" onchange="el('pi_sbw').style.display=this.checked?'':'none'"> Mercury can self-bill them</label>
           <div id="pi_sbw" style="${s.self_billing?'':'display:none'}"><select id="pi_sbvat" ${canEdit?'':'disabled'} style="margin-top:6px">${Object.entries(SB_VAT).map(([k,v])=>`<option value="${k}" ${s.self_billing_vat===k?'selected':''}>${esc(v)}</option>`).join('')}</select>
-          <div class="muted" style="font-size:11.5px;margin-top:3px">Needs a signed self-billing agreement${s.self_billing_agreed_on?` (agreed ${jobDate(s.self_billing_agreed_on)})`:''}. HMRC expects it to be reviewed every 12 months.</div></div></div></div>
+          </div>${sbaStatusHtml(s,w)}</div></div>
       ${canEdit?`<div style="display:flex;gap:10px;align-items:center"><button class="btn-ghost" onclick="pinvSave('${s.id}')">Save</button><span class="savemsg" id="piMsg"></span></div>`:''}
       <div class="muted" style="font-size:12px;margin-top:10px">They see their POs and submit invoices under <b>My POs &amp; invoices</b> in their own login (set it up on the Details tab).</div></div>
     <div class="card"><h4 style="margin:0 0 8px">Summary</h4><div class="grid kpis">${kpi('','🧾','POs',PINV.pos.length)}${kpi('','⏳','To review',invs.filter(i=>i.status==='review').length)}${kpi('','❓','In dispute',invs.filter(i=>i.status==='disputed').length)}${kpi('','💷','Due to be paid',jobMoney(toPay,cur))}</div></div></div>
@@ -1402,10 +1402,17 @@ function pplInvHtml(){
       return `<tr style="cursor:pointer" onclick="openPO('${p.id}')"><td><b>${esc(p.po_ref)}</b></td><td>${esc(j.job_ref||'')}</td><td>${statusChip(({open:'Open',part_invoiced:'Part invoiced',completed:'Completed',cancelled:'Cancelled'})[p.status]||p.status)}</td><td style="text-align:right">${jobMoney(p.total,p.currency)}</td><td style="text-align:right">${jobMoney(p.invoiced,p.currency)}</td></tr>`; }).join('')}</tbody></table>`:'<div class="muted">No POs yet. Raise one from the job or Purchase Orders, choosing <b>'+esc(s.name||'')+'</b> as the supplier.</div>'}</div>
     <div class="card" style="margin-top:12px;overflow-x:auto"><h4 style="margin:0 0 8px">Invoices</h4>${invs.length?`<table class="tbl"><thead><tr><th>Invoice</th><th>PO / job</th><th>Date</th><th style="text-align:right">Total</th><th>Status</th><th>Payment due</th></tr></thead><tbody>${invs.map(i=>`<tr style="cursor:pointer" onclick="eiView('${i.id}')"><td><b>${esc(i.invoice_no)}</b>${i.self_billed?' <span class="chip grey">SB</span>':''}</td><td>${esc(i.po_ref)}<div class="muted" style="font-size:11.5px">${esc(i.job_ref)}</div></td><td>${jobDate(i.invoice_date)}</td><td style="text-align:right">${jobMoney(i.net+i.vat,i.currency)}</td><td>${eiChip(i)}${i.over_po?' <span class="chip amber">Over PO</span>':''}</td><td>${eiDueCell(i)}</td></tr>`).join('')}</tbody></table>`:'<div class="muted">No invoices submitted from their login yet. (Invoices entered by the office are on the supplier’s page.)</div>'}</div>`;
 }
+function sbaValid(s){ return !!(s&&s.self_billing_expires&&s.self_billing_expires>=ymd(new Date())); }
+function sbaStatusHtml(s,w){
+  const t=ymd(new Date()), e=s.self_billing_expires;
+  if(e&&e>=t){ const days=Math.round((new Date(e)-new Date(t))/86400000);
+    return `<div class="muted" style="font-size:11.5px;margin-top:4px">✓ Signed agreement in date until <b>${jobDate(e)}</b>${days<=30?` <span class="chip amber">renew within ${days}d</span>`:''}. Kept on the <a href="#" onclick="event.preventDefault();pplTab('docs')">Documents</a> tab.${days<=30?` <a href="#" onclick="event.preventDefault();eoSendForm('${w.id}')">Send the form to renew it</a>.`:''}</div>`; }
+  return `<div class="muted" style="font-size:11.5px;margin-top:4px">${e?`<span class="chip red">Agreement expired ${jobDate(e)}</span> Self-billing has stopped. `:''}Needs a signed self-billing agreement: <a href="#" onclick="event.preventDefault();eoSendForm('${w.id}')">send them the details form</a> to sign it online, or upload a paper-signed one on the <a href="#" onclick="event.preventDefault();pplTab('docs')">Documents</a> tab.</div>`;
+}
 async function pinvSave(sid){
   const t=val('pi_terms'), sbOn=el('pi_sb').checked, s=(SUPPLIERS||[]).find(x=>x.id===sid)||{};
   const row={payment_terms_days:t===''?null:Math.max(0,Math.min(365,Math.round(Number(t)))), self_billing:sbOn, self_billing_vat:sbOn?val('pi_sbvat'):(s.self_billing_vat||'none')};
-  if(sbOn && !s.self_billing) row.self_billing_agreed_on=ymd(new Date());
+  if(sbOn && !sbaValid(s)) return clSay('piMsg','Self-billing needs a signed agreement that’s in date. See the note under Self-billing.','err');
   const r=await sb.from('suppliers').update(row).eq('id',sid).select();
   if(r.error||!r.data||!r.data.length) return clSay('piMsg','Not saved: '+(r.error?r.error.message:'no permission'),'err');
   await loadSuppliers(); ENGINV=null; PINV=null; clSay('piMsg','✓ Saved.','ok'); setTimeout(()=>{ const pn=el('precPane'); if(pn&&PREC.tab==='invoicing') pn.innerHTML=pplPaneHtml(); },600);
@@ -1454,8 +1461,9 @@ function pplObHtml(){
     ${Object.keys(d).length?`<div class="row2">${cardT('Personal',`<table class="tbl"><tbody>${row('Name',pe.full_name)}${row('Phone',pe.phone)}${row('Email',pe.email)}${row('Home address',pe.address)}${row('Date of birth',pe.dob?jobDate(pe.dob):'')}${row('Nationality',pe.nationality)}${row('Trade',pe.trade)}${row('Emergency contact',[nk.name,nk.relationship,nk.phone].filter(Boolean).join(' · '))}</tbody></table>`)}
       ${cardT('Right to work &amp; travel',`<table class="tbl"><tbody>${row('Passport',[tr.passport_number,tr.passport_expiry?'expires '+jobDate(tr.passport_expiry):''].filter(Boolean).join(' · '))}${row('A1',[tr.a1_status,tr.a1_expiry?'expires '+jobDate(tr.a1_expiry):''].filter(Boolean).join(' · '))}${row('GHIC / medical',[tr.medical_provider,tr.medical_number,tr.medical_expiry?'expires '+jobDate(tr.medical_expiry):''].filter(Boolean).join(' · '))}</tbody></table>
         <div style="font-size:12.5px;margin-top:6px">${['passport','a1','medical'].map(k=>fl(k)).filter(Boolean).join(' · ')||'<span class="muted">No copies attached.</span>'}</div>`)}</div>
+      ${fl('sba')?`<div class="card" style="margin-bottom:12px;font-size:13px">✍ <b>Self-billing agreement</b> (as signed by them): ${fl('sba')}</div>`:''}
       ${cardT('Cards &amp; tickets',(d.cards||[]).length?`<table class="tbl"><thead><tr><th>Card</th><th>Number</th><th>Expiry</th><th>Copy</th></tr></thead><tbody>${d.cards.map(c=>`<tr><td>${esc(c.type==='Other'&&c.other?c.other:c.type)}</td><td>${esc(c.number||'')}</td><td>${c.expiry?`<span class="chip ${cardStatus(c.expiry).c}">${jobDate(c.expiry)}</span>`:''}</td><td>${fl('card:'+c.type)||'—'}</td></tr>`).join('')}</tbody></table>`:'<span class="muted">None given.</span>')}
-      ${p.self_employed?`<div class="row2">${cardT('Their business',`<table class="tbl"><tbody>${row('Trading name',bz.trading_name)}${row('Business address',bz.address)}${row('UTR',bz.utr)}${row('CIS',(EO_CIS.find(x=>x[0]===bz.cis)||['',bz.cis])[1])}${row('VAT number',bz.vat_no)}${row('Company number',bz.company_no)}${row('Self-billing',d.self_billing&&d.self_billing.opt_in?'✓ Opted in':'Not requested')}</tbody></table>`)}
+      ${p.self_employed?`<div class="row2">${cardT('Their business',`<table class="tbl"><tbody>${row('Trading name',bz.trading_name)}${row('Business address',bz.address)}${row('UTR',bz.utr)}${row('CIS',(EO_CIS.find(x=>x[0]===bz.cis)||['',bz.cis])[1])}${row('VAT number',bz.vat_no)}${row('Company number',bz.company_no)}${row('Self-billing',d.self_billing&&d.self_billing.opt_in?(d.self_billing.signed_on?`✓ Agreement signed by ${d.self_billing.signed_name||''} on ${jobDate(d.self_billing.signed_on)}`:'Opted in, not signed'):'Not requested')}</tbody></table>`)}
         ${cardT('Bank details',jobCan('suppliers.bank')?(bank?`<table class="tbl"><tbody>${row('Name on account',bank.account_name)}${row('Bank',bank.bank_name)}${row('Sort code',String(bank.sort_code||'').replace(/^(\d\d)(\d\d)(\d\d)$/,'$1-$2-$3'))}${row('Account number',bank.account_number)}${row('Roll / reference',bank.roll_ref)}</tbody></table><div class="muted" style="font-size:11.5px;margin-top:6px">Check these by phone before paying them for the first time.</div>`:'<span class="muted">Not given yet.</span>'):'<span class="muted">🔒 Only Directors, System Admin and Accounts can see bank details.</span>')}</div>
       ${cardT('Insurance',(d.insurance||[]).length?`<table class="tbl"><thead><tr><th>Type</th><th>Held</th><th>Cover</th><th>Expiry</th><th>Certificate</th></tr></thead><tbody>${d.insurance.map(i=>`<tr><td>${esc(i.type)}</td><td>${i.held==='yes'?'Yes':i.held==='no'?'No':'—'}</td><td>${esc(i.cover||'')}</td><td>${i.expiry?`<span class="chip ${cardStatus(i.expiry).c}">${jobDate(i.expiry)}</span>`:''}</td><td>${fl('insurance:'+i.type)||'—'}</td></tr>`).join('')}</tbody></table>`:'<span class="muted">None given.</span>')}`:''}`
     :`<div class="card muted">No answers yet${live?' – they haven’t started or saved the form.':'.'}</div>`}`;
@@ -1499,14 +1507,16 @@ function eoApproveForm(id){
   wrap.innerHTML=`<div class="modal" style="max-width:540px"><div class="modal-h"><h3>Approve engineer details</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
     <div class="modal-b"><div class="note" style="margin-bottom:10px">Updates their contact details, safety &amp; travel record and cards (blank answers never wipe what’s there).${p.self_employed?' As self-employed, their supplier record is created and linked if they haven’t got one.':''}</div>
       ${p.self_employed?chk('eoa_ins','Add their insurance (with expiry dates and certificates) to their supplier’s <b>Documents &amp; compliance</b>',true)
-        +(opt?chk('eoa_sb','They asked to be <b>self-billed</b> – switch self-billing on (make sure the self-billing agreement is signed)',false)+`<div class="fld"><label>VAT on self-billed invoices</label><select id="eoa_vat">${Object.entries(SB_VAT).map(([k,v])=>`<option value="${k}" ${k===((d.business||{}).vat_no?'reverse_charge':'none')?'selected':''}>${esc(v)}</option>`).join('')}</select></div>`:''):''}
+        +(opt&&d.self_billing.signed_on?chk('eoa_sb',`They signed the <b>self-billing agreement</b> on ${jobDate(d.self_billing.signed_on)} – accept it for Mercury and switch self-billing on for 12 months`,true)+`<div class="fld"><label>VAT on self-billed invoices</label><select id="eoa_vat">${Object.entries(SB_VAT).map(([k,v])=>`<option value="${k}" ${k===((d.business||{}).vat_no?'reverse_charge':'none')?'selected':''}>${esc(v)}</option>`).join('')}</select></div>`:''):''}
       <div class="fld"><label>Note (optional)</label><textarea id="eoa_note" rows="2"></textarea></div></div>
     <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn" id="eoaGo" style="width:auto" onclick="eoApprove('${id}')">✓ Approve</button></div><div class="savemsg" id="saveMsg" style="padding-bottom:14px"></div></div>`;
   document.body.appendChild(wrap);
 }
 async function eoApprove(id){
   el('eoaGo').disabled=true; msg('Approving…');
-  const r=await epCall({action:'obApprove',id,addInsurance:!!(el('eoa_ins')||{}).checked,selfBilling:!!(el('eoa_sb')||{}).checked,sbVat:val('eoa_vat'),note:val('eoa_note')});
+  const sbOn=!!(el('eoa_sb')||{}).checked; let sbaPath='';
+  if(sbOn){ msg('Adding Mercury’s acceptance to the agreement…'); try{ sbaPath=await sbaCountersign((EOV.rows||[]).find(x=>x.id===id)||{}); }catch(e){ console.warn(e); } msg('Approving…'); }
+  const r=await epCall({action:'obApprove',id,addInsurance:!!(el('eoa_ins')||{}).checked,selfBilling:sbOn,sbaPath,sbVat:val('eoa_vat'),note:val('eoa_note')});
   if(!r.ok){ el('eoaGo').disabled=false; return msg(r.message,'err'); }
   closeForm(); alert(r.message); EOV=null; PINV=null; await loadSuppliers(); await loadEngReg(); pplReload();
 }
@@ -1570,11 +1580,14 @@ function eofDraw(){
       +sec('Insurance',`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Insurance</th><th>Held?</th><th>Cover</th><th>Expiry</th><th>Certificate</th></tr></thead><tbody>${ins.map((i,k)=>`<tr><td><b>${esc(i.type)}</b>${k===0?' <span class="req">*</span>':''}</td>
           <td><select id="eoi_h${k}" ${dis} style="width:auto"><option value="">—</option>${['yes','no'].map(o=>`<option value="${o}" ${i.held===o?'selected':''}>${o==='yes'?'Yes':'No'}</option>`).join('')}</select></td>
           <td><input id="eoi_c${k}" value="${esc(i.cover||'')}" placeholder="e.g. £5m" ${dis}></td><td><input type="date" id="eoi_e${k}" value="${esc(i.expiry||'')}" ${dis}></td><td>${up('insurance:'+i.type,'Attach')}</td></tr>`).join('')}</tbody></table></div>`)
-      +sec('Self-billing (optional)',`<label style="display:flex;gap:8px;font-weight:400;font-size:13.5px"><input type="checkbox" id="eo_sb" ${(d.self_billing||{}).opt_in?'checked':''} ${dis} style="width:auto;margin-top:3px"><span>I’d like Mercury to <b>self-bill</b> me: Mercury creates my invoices for work on my POs, and I get a copy of each one. I agree not to issue my own invoices for that work, and to tell Mercury straight away if my VAT registration changes. The agreement lasts 12 months unless either of us ends it sooner.</span></label>`,'If you’d rather send your own invoices, leave this unticked.'):''}
+      +sec('Self-billing (optional)',sbaFormHtml(F,d,ro,dis),'If you’d rather send your own invoices, leave this unticked.'):''}
     ${sec('Declaration',`<label style="display:flex;gap:8px;font-weight:400;font-size:13.5px;margin-bottom:10px"><input type="checkbox" id="eo_ok" ${dec.agree?'checked':''} ${dis} style="width:auto;margin-top:3px"><span>The information I have given is accurate, and I will tell Mercury about any changes (including cards, insurance and contact details). <span class="req">*</span></span></label>${inp('eo_dn','Your name (this is your signature)',dec.name,{req:1})}${dec.date?`<div class="muted" style="font-size:12.5px">Signed ${jobDate(dec.date)}</div>`:''}`)}
     ${ro?'':`<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><button class="btn-ghost" id="eoSave" onclick="eofSave(false)">💾 Save and finish later</button><button class="btn" id="eoSubmit" style="width:auto" onclick="eofSave(true)">Send to Mercury</button><span class="savemsg" id="eoMsg"></span></div>`}
   </div>`;
+  eofAfterDraw();
 }
+
+function eofAfterDraw(){ setTimeout(()=>{ try{ if(el('sba_pad')&&el('sbaBox')&&el('sbaBox').style.display!=='none') sbaPadInit(); }catch(e){} },30); }
 function eofCollect(){
   const v=id=>{ const e=el(id); return e?String(e.value||'').trim():''; }, F=EOF_;
   const d={...F.data};
@@ -1585,7 +1598,7 @@ function eofCollect(){
   if(F.selfEmployed){
     d.business={trading_name:v('eo_bt'),utr:v('eo_utr'),address:v('eo_ba'),cis:v('eo_cis'),vat_no:v('eo_vat'),company_no:v('eo_co')};
     d.insurance=EO_INS.map((t,k)=>({type:t,held:v('eoi_h'+k),cover:v('eoi_c'+k),expiry:v('eoi_e'+k)}));
-    d.self_billing={opt_in:!!(el('eo_sb')||{}).checked};
+    { const on=!!(el('eo_sb')||{}).checked, old=(F.data&&F.data.self_billing)||{}; d.self_billing=on?{...old,opt_in:true}:{opt_in:false}; }
   }
   d.declaration={name:v('eo_dn'),agree:!!(el('eo_ok')||{}).checked};
   const bank=F.selfEmployed?{account_name:v('eo_ban'),bank_name:v('eo_bn'),sort_code:v('eo_sc'),account_number:v('eo_acc'),roll_ref:v('eo_roll')}:{};
@@ -2006,6 +2019,256 @@ async function engPreviewRams(){
   ['openForm','openInstallForm','engNewReport','engNewGo','eiForm','jpAddForm','mrAddForm','ramsSignMine','myPrefSave'].forEach(n=>
     wrap(n,o=>function(){ if(ENGPREVIEW){ engPreviewNo(); return; } return o.apply(this,arguments); }));
 })();
+
+/* ================= SELF-BILLING AGREEMENT (signed online) + ENGINEER DOCUMENTS =================
+   • The engineer reads and signs the agreement on their details form (typed name + drawn signature).
+     A PDF on Mercury letterhead is made on their device and kept with the form.
+   • When the office approves the form and switches self-billing on, the PDF is made again with
+     Mercury's acceptance added, and saved to the engineer's Documents tab. It lasts 12 months.
+   • Self-billing only works while a signed agreement is in date (checked again by the server).
+   • Documents tab: NDAs, car hire agreements, contracts etc. Private to Mercury staff. */
+const SBA_LOGO="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCADKAggDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD7LooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiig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lI+Rj6+xrmJPB2vI+1baOQeqyDH61+VUsuzzh+vP6rDmjLsrp9tN0z4+nhswy2pL2MeZP5mZ40vE8SaitxLH5ccSbIlPJAzkk+9XvhX4eRfER1NFIS2RlzjqzDGPyzWppnga+kcNfzxwR91Q7mP9BXdaZY22n2qWtrGI41/U+p969TIclzPEY369j24q97Pdvpp0SOrL8uxNXEfWcTp1LQooor9IPqgooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKADFGKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//9k=";
+const SBA_MERC={name:'Mercury Automated Solutions Ltd', no:'14023925', office:'Green Acres Cottage, Redruth, Carnmenellis, Cornwall, United Kingdom, TR16 6NY', vat:'GB410437929'};
+const SBA_FOOT=['Head Office - Green Acres Cottage, Redruth, Carnmenellis, Cornwall, United Kingdom, TR16 6NY','Phone Number – 0800 195 0511 · Email Address – louisg@mercuryas.co.uk','VAT Registration Number - 410 4379 29 · Company Registration Number - 14023925'];
+const SBA_VERSION='SBA v1 (Dec 2026)';
+function sbaSections(sub){
+  sub=sub||{};
+  const who=[sub.name||'[name]', sub.trading&&sub.trading!==sub.name?`trading as ${sub.trading}`:'', sub.address?`of ${sub.address}`:'', sub.utr?`UTR ${sub.utr}`:'', sub.vat?`VAT number ${sub.vat}`:'not VAT registered'].filter(Boolean).join(', ');
+  return [
+    {h:'1. Parties and purpose', intro:'This agreement is between:', items:[
+      ['(a)',`**The customer:** ${SBA_MERC.name}, company number ${SBA_MERC.no}, registered office ${SBA_MERC.office}, VAT number ${SBA_MERC.vat} (“Mercury”).`],
+      ['(b)',`**The supplier:** ${who} (“the Subcontractor”).`]],
+     outro:'The Subcontractor agrees that Mercury will raise invoices for the services the Subcontractor provides to Mercury (“self-billed invoices”), instead of the Subcontractor issuing their own invoices. This agreement covers all work the Subcontractor does for Mercury under a Mercury purchase order (PO) while it is in force.'},
+    {h:'2. What Mercury agrees to', items:[
+      ['2.1','Issue a self-billed invoice for the work the Subcontractor claims against each PO, with all the details a valid VAT invoice must show, including the Subcontractor’s name, address and VAT number.'],
+      ['2.2','Mark every self-billed invoice clearly as **“self-billed invoice”**.'],
+      ['2.3','Give the Subcontractor a copy of each self-billed invoice through the Mercury platform, where they can view and download it at any time.'],
+      ['2.4','Keep a copy of every self-billed invoice for at least 6 years.'],
+      ['2.5',`Pay each self-billed invoice within the payment terms agreed with the Subcontractor, which are ${sub.terms||30} days from the invoice date unless agreed otherwise in writing.`],
+      ['2.6','Keep a list of everyone it self-bills, with their name, address and VAT number.']]},
+    {h:'3. What the Subcontractor agrees to', items:[
+      ['3.1','Accept the self-billed invoices Mercury raises for work covered by this agreement.'],
+      ['3.2','**Not issue their own sales invoices** to Mercury for that work while this agreement is in force.'],
+      ['3.3','Tell Mercury straight away, in writing, if they:',[['(a)','register for VAT, deregister, or change their VAT number;'],['(b)','stop trading, or transfer their business to someone else;'],['(c)','change their name, trading name, address or bank details.']]],
+      ['3.4','Check each self-billed invoice and raise any error within 14 days of receiving it.'],
+      ['3.5','Keep a copy of every self-billed invoice they receive for at least 6 years.']]},
+    {h:'4. VAT, CIS and tax', items:[
+      ['4.1','**VAT registered:** Mercury will add VAT at the correct rate, or apply the domestic reverse charge for construction services where it applies. The Subcontractor remains responsible for paying the VAT they charge to HMRC.'],
+      ['4.2','**Not VAT registered:** Mercury will not add VAT. If the Subcontractor registers for VAT, self-billing with VAT starts only once Mercury has their VAT number in writing.'],
+      ['4.3','**CIS:** where the work falls under the Construction Industry Scheme, Mercury will make CIS deductions at the rate HMRC confirms and give the Subcontractor a monthly payment and deduction statement.'],
+      ['4.4','The Subcontractor remains responsible for their own tax and National Insurance.']]},
+    {h:'5. Disputes, term and ending the agreement', items:[
+      ['5.1','**Errors:** if a self-billed invoice is wrong, Mercury will issue a self-billed credit note or a corrected invoice. The Subcontractor must not change a self-billed invoice themselves.'],
+      ['5.2','**Term:** this agreement starts on the date it is signed and lasts for **12 months**. It must then be reviewed and signed again for self-billing to continue.'],
+      ['5.3','**Ending early:** either party can end this agreement at any time by telling the other in writing. Any invoice for work done up to that date is still issued and paid.'],
+      ['5.4','**Ends automatically** if the Subcontractor stops trading, transfers their business, or stops working for Mercury.'],
+      ['5.5','Once this agreement ends, the Subcontractor issues their own invoices again.'],
+      ['5.6','This agreement is governed by the law of England and Wales.']]}];
+}
+const sbaB=t=>esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
+function sbaHtml(sub){
+  return `<div class="sba-doc"><div style="font-weight:800;font-size:17px;margin-bottom:8px">Self-Billing Agreement</div>${sbaSections(sub).map(s=>`<div style="font-weight:700;margin:12px 0 4px">${esc(s.h)}</div>${s.intro?`<div>${esc(s.intro)}</div>`:''}
+    ${s.items.map(i=>`<div style="display:flex;gap:8px;margin:4px 0"><span style="min-width:30px;color:var(--green);font-weight:700">${i[0]}</span><span>${sbaB(i[1])}${(i[2]||[]).map(x=>`<div style="display:flex;gap:8px;margin:3px 0 0 4px"><span style="min-width:24px">${x[0]}</span><span>${sbaB(x[1])}</span></div>`).join('')}</span></div>`).join('')}
+    ${s.outro?`<div style="margin-top:6px">${esc(s.outro)}</div>`:''}`).join('')}</div>`;
+}
+function sbaAddMonths(d,m){ const x=new Date(d+'T12:00:00'); x.setMonth(x.getMonth()+m); x.setDate(x.getDate()-1); return ymd(x); }
+async function sbaImg(url){ const r=await fetch(url); const b=await r.blob(); return await new Promise((ok,no)=>{ const fr=new FileReader(); fr.onload=()=>ok(fr.result); fr.onerror=no; fr.readAsDataURL(b); }); }
+/* the agreement as a PDF on letterhead. o = {sub, signedName, signedOn, sig (data url), merc:{name, position, date}|null, ref} */
+function sbaPdf(o){
+  if(!window.jspdf) throw new Error('The PDF tool hasn’t loaded. Please refresh the page and try again.');
+  const {jsPDF}=window.jspdf, doc=new jsPDF({unit:'pt',format:'a4'});
+  const W=doc.internal.pageSize.getWidth(), H=doc.internal.pageSize.getHeight(), L=50, R=W-50, TW=R-L-34;
+  let y=0;
+  const frame=()=>{ try{ doc.addImage(SBA_LOGO,'JPEG',R-150,26,150,58); }catch(e){}
+    doc.setFont('helvetica','normal'); doc.setFontSize(7); doc.setTextColor(60,60,60);
+    SBA_FOOT.forEach((t,i)=>doc.text(t,W/2,H-40+i*9,{align:'center'})); y=110; };
+  const need=h=>{ if(y+h>H-62){ doc.addPage(); frame(); } };
+  const rich=(t,x,w,size)=>{   // **bold** within text, wrapped
+    doc.setFontSize(size||9.5); const words=[]; String(t).split(/(\*\*.+?\*\*)/).forEach(seg=>{ const b=/^\*\*.+\*\*$/.test(seg); (b?seg.slice(2,-2):seg).split(/(\s+)/).forEach(wd=>{ if(!wd) return; if(!wd.trim()&&words.length){ words[words.length-1][0]+=' '; return; } if(wd.trim()) words.push([wd,b]); }); });
+    let line=[], lw=0; const lines=[];
+    words.forEach(([wd,b])=>{ doc.setFont('helvetica',b?'bold':'normal'); const ww=doc.getTextWidth(wd); if(lw+doc.getTextWidth(wd.trimEnd())>w && line.length){ lines.push(line); line=[]; lw=0; } line.push([wd,b,ww]); lw+=ww; });
+    if(line.length) lines.push(line);
+    lines.forEach(ln=>{ need(13); let xx=x; const runs=[]; ln.forEach(([wd,b])=>{ const r=runs[runs.length-1]; if(r&&r[1]===b) r[0]+=wd; else runs.push([wd,b]); });
+      runs.forEach(([t,b],k)=>{ doc.setFont('helvetica',b?'bold':'normal'); const tt=k===runs.length-1?t.trimEnd():t; doc.text(tt,xx,y); xx+=doc.getTextWidth(tt.replace(/ $/,''))+(/ $/.test(tt)?doc.getTextWidth('n')*0.55:0); }); y+=12.5; });
+  };
+  frame(); doc.setTextColor(31,47,69);
+  doc.setFont('helvetica','bold'); doc.setFontSize(18); doc.text('Self-Billing Agreement',L,y); y+=10;
+  doc.setDrawColor(205,239,217); doc.setLineWidth(1); doc.line(L,y,R,y); y+=20;
+  sbaSections(o.sub).forEach(s=>{
+    need(40); doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor(31,47,69); doc.text(s.h,L,y); y+=15; doc.setTextColor(30,30,30);
+    if(s.intro) rich(s.intro,L,R-L);
+    s.items.forEach(i=>{ need(14); doc.setFont('helvetica','bold'); doc.setFontSize(9.5); doc.setTextColor(45,179,106); doc.text(i[0],L,y); doc.setTextColor(30,30,30); rich(i[1],L+34,TW); (i[2]||[]).forEach(x=>{ need(13); doc.setFont('helvetica','normal'); doc.text(x[0],L+40,y); rich(x[1],L+64,TW-30); }); y+=3; });
+    if(s.outro){ y+=3; rich(s.outro,L,R-L); }
+    y+=6;
+  });
+  // signatures
+  need(190); doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor(31,47,69); doc.text('6. Signatures',L,y); y+=12;
+  const cw=(R-L)/2, top=y; doc.setDrawColor(205,239,217); doc.setFillColor(238,249,247); doc.rect(L,top,R-L,18,'F');
+  doc.setFontSize(9.5); doc.setTextColor(31,47,69); doc.text('For '+SBA_MERC.name,L+8,top+12); doc.text('The Subcontractor',L+cw+8,top+12);
+  const rowsY=top+18, m=o.merc||{};
+  [['Name',m.name||'',o.signedName||''],['Position',m.position||'',''],['Signature','',''],['Date',m.date?jobDate(m.date):'',o.signedOn?jobDate(o.signedOn):'']].forEach((r,k)=>{
+    const h=r[0]==='Signature'?58:18, yy=rowsY+[0,18,36,94][k];
+    doc.rect(L,yy,cw,h); doc.rect(L+cw,yy,cw,h);
+    doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.setTextColor(107,123,140); doc.text(r[0].toUpperCase(),L+8,yy+11); doc.text(r[0].toUpperCase(),L+cw+8,yy+11);
+    doc.setFont('helvetica','normal'); doc.setFontSize(9.5); doc.setTextColor(30,30,30);
+    if(r[1]) doc.text(r[1],L+70,yy+12); if(r[2]) doc.text(r[2],L+cw+70,yy+12);
+    if(r[0]==='Signature'){
+      if(o.sig){ try{ doc.addImage(o.sig,'PNG',L+cw+70,yy+4,150,50); }catch(e){} }
+      if(m.name){ doc.setFont('helvetica','italic'); doc.setFontSize(13); doc.setTextColor(31,47,69); doc.text(m.name,L+70,yy+34); doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(107,123,140); doc.text('Accepted electronically',L+70,yy+48); }
+    }
+  });
+  doc.rect(L,rowsY,R-L,112); y=rowsY+128;
+  doc.setFontSize(7.5); doc.setTextColor(107,123,140);
+  const audit=[`Agreement reference: ${o.ref||'—'} · ${SBA_VERSION} · Review due: ${o.signedOn?jobDate(sbaAddMonths(o.signedOn,12)):'12 months from signing'}`,
+    o.signedName?`Signed electronically by ${o.signedName} on ${jobDate(o.signedOn)} through the Mercury platform (typed name, drawn signature and tick to agree).`:'',
+    m.name?`Accepted for Mercury by ${m.name}${m.position?' ('+m.position+')':''} on ${jobDate(m.date)}.`:'Not yet accepted by Mercury.'].filter(Boolean);
+  audit.forEach(t=>{ const tl=doc.splitTextToSize(t,R-L); need(10*tl.length); doc.text(tl,L,y); y+=10*tl.length+2; });
+  return doc.output('blob');
+}
+
+/* ---------- on the engineer's details form ---------- */
+function sbaSubFromForm(){
+  const v=id=>{ const e=el(id); return e?String(e.value||'').trim():''; };
+  return {name:v('eo_fn'), trading:v('eo_bt'), address:v('eo_ba')||v('eo_ad'), utr:v('eo_utr'), vat:v('eo_vat')};
+}
+function sbaFormHtml(F,d,ro,dis){
+  const sb=d.self_billing||{}, signed=sb.signed_on&&F.files.some(f=>f.kind==='sba');
+  const pdf=F.files.find(f=>f.kind==='sba');
+  return `<label style="display:flex;gap:8px;font-weight:400;font-size:13.5px"><input type="checkbox" id="eo_sb" ${sb.opt_in?'checked':''} ${dis} style="width:auto;margin-top:3px" onchange="sbaToggle(this.checked)"><span>I’d like Mercury to <b>self-bill</b> me: Mercury creates my invoices for work on my POs, and I get a copy of each one.</span></label>
+    <div id="sbaBox" style="${sb.opt_in?'':'display:none'};margin-top:12px">
+      ${signed?`<div class="card" style="border-left:3px solid var(--green);margin-bottom:10px"><b>✓ Self-billing agreement signed</b> by ${esc(sb.signed_name||'')} on ${jobDate(sb.signed_on)}.
+          ${ro?'':`<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn-ghost" onclick="sbaResign()">Sign again</button></div>`}
+          <div class="muted" style="font-size:12px;margin-top:6px">Mercury will accept it when they check your details, and send you a copy.${pdf?' A copy was saved to your device when you signed.':''}</div></div>`
+      :ro?'<div class="muted">Not signed.</div>':`<div class="muted" style="font-size:12.5px;margin-bottom:8px">Please read the agreement, then sign it below. It fills in your details from this form, so complete <b>Your business</b> first.</div>
+        <div id="sbaText" style="max-height:320px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.5;background:var(--panel2,rgba(255,255,255,.02))">${sbaHtml(sbaSubFromFormSafe(d))}</div>
+        <div class="frow" style="margin-top:12px"><div class="fld"><label>Your full name <span class="req">*</span></label><input id="sba_name" value="${esc((d.personal||{}).full_name||'')}"></div><div class="fld"><label>Date</label><input value="${jobDate(ymd(new Date()))}" disabled></div></div>
+        <div class="fld"><label>Your signature <span class="req">*</span> <span class="muted" style="font-weight:400">– draw with your finger or mouse</span></label>
+          <canvas id="sba_pad" width="600" height="160" style="width:100%;max-width:600px;height:160px;background:#fff;border-radius:10px;touch-action:none;display:block"></canvas>
+          <button class="btn-ghost" style="margin-top:6px;padding:4px 12px;font-size:12px" onclick="sbaPadClear()">Clear</button></div>
+        <label style="display:flex;gap:8px;font-weight:400;font-size:13.5px;margin:8px 0"><input type="checkbox" id="sba_ok" style="width:auto;margin-top:3px"><span>I have read and agree to this self-billing agreement.</span></label>
+        <button class="btn" style="width:auto" id="sbaGo" onclick="sbaSign()">✍ Sign the agreement</button> <span class="savemsg" id="sbaMsg"></span>`}
+    </div>`;
+}
+function sbaSubFromFormSafe(d){ const p=d.personal||{}, b=d.business||{}; return {name:p.full_name, trading:b.trading_name, address:b.address||p.address, utr:b.utr, vat:b.vat_no}; }
+let SBA_PAD=null;
+function sbaPadInit(){
+  const c=el('sba_pad'); if(!c||c._ready) return; c._ready=true;
+  const g=c.getContext('2d'); g.lineWidth=2.6; g.lineCap='round'; g.lineJoin='round'; g.strokeStyle='#14213d';
+  SBA_PAD={c,drawn:false}; let on=false;
+  const pt=e=>{ const r=c.getBoundingClientRect(); return [(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]; };
+  c.addEventListener('pointerdown',e=>{ on=true; c.setPointerCapture(e.pointerId); const [x,y]=pt(e); g.beginPath(); g.moveTo(x,y); e.preventDefault(); });
+  c.addEventListener('pointermove',e=>{ if(!on) return; const [x,y]=pt(e); g.lineTo(x,y); g.stroke(); SBA_PAD.drawn=true; e.preventDefault(); });
+  ['pointerup','pointercancel','pointerleave'].forEach(t=>c.addEventListener(t,()=>{ on=false; }));
+}
+function sbaPadClear(){ const c=el('sba_pad'); if(!c) return; c.getContext('2d').clearRect(0,0,c.width,c.height); if(SBA_PAD) SBA_PAD.drawn=false; }
+function sbaToggle(on){
+  const b=el('sbaBox'); if(b) b.style.display=on?'':'none';
+  if(on){ const {d}=eofCollect(); EOF_.data=d; const t=el('sbaText'); if(t) t.innerHTML=sbaHtml(sbaSubFromFormSafe(d)); setTimeout(sbaPadInit,30); }
+  else if(EOF_.files.some(f=>f.kind==='sba'||f.kind==='sba_sig')){   // unticked: the signed copy no longer applies
+    EOF_.files=EOF_.files.filter(f=>f.kind!=='sba'&&f.kind!=='sba_sig'); const {d}=eofCollect(); d.self_billing={opt_in:false}; EOF_.data=d; eofSave(false,true).then(()=>eofDraw());
+  }
+}
+async function sbaResign(){ if(!confirm('Sign the agreement again? Your earlier signature will be replaced.')) return; const {d}=eofCollect(); d.self_billing={opt_in:true}; EOF_.data=d; EOF_.files=EOF_.files.filter(f=>f.kind!=='sba'&&f.kind!=='sba_sig'); eofDraw(); setTimeout(sbaPadInit,30); }
+async function sbaSign(){
+  const say=(t,c)=>{ const m=el('sbaMsg'); if(m){ m.textContent=t; m.className='savemsg '+(c||''); } };
+  const name=val('sba_name');
+  const {d}=eofCollect(), sub=sbaSubFromFormSafe(d);
+  if(!sub.utr) return say('Please fill in Your business (including your UTR) first.','err');
+  if(!name) return say('Please type your full name.','err');
+  if(!SBA_PAD||!SBA_PAD.drawn) return say('Please draw your signature.','err');
+  if(!el('sba_ok').checked) return say('Please tick to say you agree.','err');
+  el('sbaGo').disabled=true; say('Signing…');
+  try{
+    const today=ymd(new Date()), sig=el('sba_pad').toDataURL('image/png');
+    const ref='SBA-'+today.replace(/-/g,'')+'-'+Math.random().toString(36).slice(2,6).toUpperCase();
+    const blob=sbaPdf({sub, signedName:name, signedOn:today, sig, merc:null, ref});
+    const sigBlob=await (await fetch(sig)).blob();
+    const fname=`Self-billing agreement - ${name}.pdf`.replace(/[^\w .()-]/g,'');
+    const u1=await eiUpload(new File([blob],fname,{type:'application/pdf'}),'obUploadUrl',{token:EOF_.token});
+    const u2=await eiUpload(new File([sigBlob],'signature.png',{type:'image/png'}),'obUploadUrl',{token:EOF_.token});
+    EOF_.files=EOF_.files.filter(f=>f.kind!=='sba'&&f.kind!=='sba_sig'); EOF_.files.push({...u1,kind:'sba'},{...u2,kind:'sba_sig'});
+    d.self_billing={opt_in:true, agree:true, signed_name:name, signed_on:today, ref, version:SBA_VERSION}; EOF_.data=d;
+    await eofSave(false,true);
+    try{ const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=fname; document.body.appendChild(a); a.click(); a.remove(); }catch(e){}
+    eofDraw();
+  }catch(e){ el('sbaGo').disabled=false; say('Couldn’t sign: '+(e.message||e),'err'); }
+}
+
+/* ---------- office: approve with self-billing → Mercury accepts, PDF saved to Documents ---------- */
+async function sbaCountersign(p){
+  const d=p.data||{}, sb=d.self_billing||{}, sigF=(p.files||[]).find(f=>f.kind==='sba_sig');
+  let sig=null;
+  if(sigF){ const r=await epCall({action:'file',path:sigF.path}); if(r.ok){ try{ sig=await sbaImg(r.url); }catch(e){} } }
+  const role=({director:'Director',sysadmin:'System Admin',commercial:'Leadership Team',accounts:'Accounts',operations:'Supervisor'})[PROFILE.staff_role]||'';
+  const blob=sbaPdf({sub:sbaSubFromFormSafe(d), signedName:sb.signed_name, signedOn:sb.signed_on, sig, ref:sb.ref,
+    merc:{name:PROFILE.full_name||PROFILE.email, position:role||String(PROFILE.staff_role||'').replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase()), date:ymd(new Date())}});
+  const w=(PPL&&PPL.workers||[]).find(x=>x.id===p.worker_id)||{};
+  const u=await eiUpload(new File([blob],`Self-billing agreement - ${(sb.signed_name||w.full_name||'engineer').replace(/[^\w .()-]/g,'')}.pdf`,{type:'application/pdf'}),'docUploadUrl',{wid:p.worker_id});
+  return u.path;
+}
+
+/* ---------- Documents tab ---------- */
+const EDOC_TYPES=['NDA','Car hire agreement','Contract','Self-billing agreement','Passport','A1 certificate','Insurance','Right to work','Qualification','Other'];
+let EDOCS=null;   // {wid, rows}
+async function edocLoad(wid){
+  EDOCS={wid, rows:null};
+  const r=await sb.from('engineer_documents').select('*').eq('worker_id',wid).is('archived_at',null).order('created_at',{ascending:false});
+  EDOCS={wid, rows:r.error?[]:(r.data||[]), err:r.error?r.error.message:null};
+  if(CURRENT==='personrec'&&PREC.tab==='docs'){ const pn=el('precPane'); if(pn) pn.innerHTML=pplPaneHtml(); }
+}
+function pplDocsHtml(){
+  const w=pplRec();
+  if(!EDOCS||EDOCS.wid!==w.id){ edocLoad(w.id); return '<div class="card">Loading…</div>'; }
+  if(EDOCS.rows===null) return '<div class="card">Loading…</div>';
+  const can=jobCan('engineers.onboard');
+  const hr=(ENGHR||[]).find(h=>h.engineer_id===w.engineer_id || h.engineer_key===engHrKey(w.full_name))||{};
+  const hrFiles=[['Passport copy',hr.passport_file,hr.passport_expiry],['A1 certificate copy',hr.a1_file,hr.a1_expiry],['Medical insurance card',hr.medical_file,hr.medical_expiry]].filter(x=>x[1]);
+  const exp=x=>x?`${jobDate(x)} <span class="chip ${cardStatus(x).c}" style="font-size:10.5px">${cardStatus(x).label||'valid'}</span>`:'—';
+  const src=r=>r.source==='signed'?`<span class="chip green">Signed online</span>`:r.source==='form'?`<span class="chip cyan">From details form</span>`:'';
+  if(EDOCS.err) return `<div class="card">Couldn’t load documents: ${esc(EDOCS.err)}<div class="muted" style="margin-top:6px">If this mentions “engineer_documents”, run SQL file 27 in Supabase.</div></div>`;
+  return `<div class="sechead"><h3>Documents</h3><span class="sub">NDAs, agreements, contracts and other files. Private to Mercury staff; never shown to the engineer’s clients.</span><span class="line"></span>${can?`<button class="btn" style="width:auto" onclick="edocForm('${w.id}')">＋ Upload document</button>`:''}</div>
+    <div class="card" style="overflow-x:auto">${EDOCS.rows.length?`<table class="tbl"><thead><tr><th>Document</th><th>Type</th><th>Expiry</th><th>Added</th><th></th></tr></thead><tbody>
+      ${EDOCS.rows.map(r=>`<tr><td><b>${esc(r.title||r.file_name||r.doc_type)}</b> ${src(r)}${r.note?`<div class="muted" style="font-size:12px">${esc(r.note)}</div>`:''}${r.signed_name?`<div class="muted" style="font-size:12px">Signed by ${esc(r.signed_name)} ${r.signed_at?jobDate(String(r.signed_at).slice(0,10)):''}${r.countersigned_name?` · accepted by ${esc(r.countersigned_name)}`:''}</div>`:''}</td>
+        <td>${esc(r.doc_type)}</td><td>${exp(r.expiry)}</td><td>${jobDate(String(r.created_at).slice(0,10))}</td>
+        <td style="white-space:nowrap;text-align:right"><button class="edit-btn" onclick="eiOpenStaff('${jss(r.file_path)}')">View</button>${can?` <button class="edit-btn" style="color:var(--red)" onclick="edocRemove('${r.id}')">Remove</button>`:''}</td></tr>`).join('')}</tbody></table>`
+      :`<div class="muted">No documents yet.${can?' Click <b>＋ Upload document</b> to add an NDA, car hire agreement, contract or anything else.':''}</div>`}</div>
+    ${hrFiles.length?`<div class="card" style="margin-top:12px"><h4 style="margin:0 0 6px">🔒 Safety &amp; travel copies</h4><div class="muted" style="font-size:12px;margin-bottom:8px">Kept on the Safety &amp; travel tab.</div>
+      <table class="tbl"><tbody>${hrFiles.map(x=>`<tr><td>${esc(x[0])}</td><td>${exp(x[2])}</td><td style="text-align:right"><button class="edit-btn" onclick="eiOpenStaff('${jss(x[1])}')">View</button></td></tr>`).join('')}</tbody></table></div>`:''}`;
+}
+function edocForm(wid, type){
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
+  wrap.innerHTML=`<div class="modal" style="max-width:520px"><div class="modal-h"><h3>Upload document</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b">
+      <div class="frow"><div class="fld"><label>Type <span class="req">*</span></label><select id="ed_type">${EDOC_TYPES.map(t=>`<option ${t===type?'selected':''}>${esc(t)}</option>`).join('')}</select></div>
+        <div class="fld"><label>Expiry date</label><input type="date" id="ed_exp"><div class="muted" style="font-size:11.5px;margin-top:3px">Optional. For a self-billing agreement, 12 months after it was signed.</div></div></div>
+      <div class="fld"><label>Title</label><input id="ed_title" placeholder="e.g. NDA – Acme Logistics project"></div>
+      <div class="fld"><label>Note</label><textarea id="ed_note" rows="2" placeholder="Optional"></textarea></div>
+      <div class="fld"><label>File <span class="req">*</span></label><input type="file" id="ed_file" accept="application/pdf,image/*,.doc,.docx,.xls,.xlsx"></div>
+      <label id="ed_sbw" style="display:none;gap:8px;font-weight:400;font-size:13px"><input type="checkbox" id="ed_sb" style="width:auto"> This is a signed self-billing agreement: let self-billing run until the expiry date</label>
+    </div>
+    <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn" id="edGo" style="width:auto" onclick="edocSave('${wid}')">Upload</button></div><div class="savemsg" id="saveMsg" style="padding-bottom:14px"></div></div>`;
+  document.body.appendChild(wrap);
+  const t=el('ed_type'), f=()=>{ el('ed_sbw').style.display=t.value==='Self-billing agreement'?'flex':'none'; }; t.onchange=f; f();
+}
+async function edocSave(wid){
+  const f=(el('ed_file').files||[])[0], type=val('ed_type'), exp=val('ed_exp');
+  if(!f) return msg('Choose the file.','err');
+  if(f.size>20*1024*1024) return msg('That file is bigger than 20 MB.','err');
+  const sbOn=type==='Self-billing agreement'&&el('ed_sb').checked;
+  if(sbOn&&!exp) return msg('Add the expiry date (12 months after it was signed).','err');
+  el('edGo').disabled=true; msg('Uploading…');
+  try{
+    const u=await eiUpload(f,'docUploadUrl',{wid});
+    const r=await epCall({action:'docAdd',wid,path:u.path,name:f.name,doc_type:type,title:val('ed_title'),note:val('ed_note'),expiry:exp||null,selfBilling:sbOn});
+    if(!r.ok) throw new Error(r.message);
+    closeForm(); EDOCS=null; if(sbOn){ PINV=null; await loadSuppliers(); } const pn=el('precPane'); if(pn) pn.innerHTML=pplPaneHtml();
+  }catch(e){ el('edGo').disabled=false; msg('Not uploaded: '+(e.message||e),'err'); }
+}
+async function edocRemove(id){
+  if(!confirm('Remove this document from the record?')) return;
+  const r=await epCall({action:'docRemove',id}); if(!r.ok) return alert(r.message);
+  EDOCS=null; PINV=null; try{ await loadSuppliers(); }catch(e){} const pn=el('precPane'); if(pn) pn.innerHTML=pplPaneHtml();
+}
 
 /* ============ SETUP SCREEN (config not filled in yet) ============ */
 function renderSetup(){
@@ -11109,7 +11372,7 @@ async function qAddSite(){
 let PPL=null, PPL_ERR=null, PPL_LOADING=false, PPL_P=null;
 let PPL_F={type:'all', status:'active', comp:'all', q:''};
 let PREC={id:null, tab:'details'};
-const PREC_TABS=[['details','Details'],['onboard','Onboarding'],['cards','Cards & competencies'],['safety','🔒 Safety & travel'],['rates','Rates'],['invoicing','POs & invoices'],['jobs','Jobs & hours']];
+const PREC_TABS=[['details','Details'],['onboard','Onboarding'],['cards','Cards & competencies'],['safety','🔒 Safety & travel'],['docs','Documents'],['rates','Rates'],['invoicing','POs & invoices'],['jobs','Jobs & hours']];
 const PPL_TYPES={employed:['Employed','green'], self_employed:['Self-employed','cyan'], agency:['Agency','violet'], unclassified:['To classify','amber']};
 
 function pplTypeChip(t){ const x=PPL_TYPES[t]||[t,'grey']; return `<span class="chip ${x[1]}">${esc(x[0])}</span>`; }
@@ -11271,6 +11534,7 @@ function pplPaneHtml(){
       case 'jobs': return pplJobsHtml();
       case 'invoicing': return pplInvHtml();
       case 'onboard': return pplObHtml();
+      case 'docs': return pplDocsHtml();
     }
   }catch(e){ return `<div class="card">Could not draw this tab: ${esc(e.message)}</div>`; }
   return '';
@@ -11466,7 +11730,8 @@ function pplSafetyHtml(){
     ${hr?`<table class="tbl"><tbody><tr><td>Next of kin</td><td>${esc([hr.nok_name,hr.nok_relationship,hr.nok_phone].filter(Boolean).join(' · ')||'—')}</td></tr>
       <tr><td>A1</td><td>${esc(hr.a1_status||'—')}${hr.a1_expiry?' · expires '+jobDate(hr.a1_expiry):''}</td></tr>
       <tr><td>Medical insurance</td><td>${esc(hr.medical_provider||'—')}${hr.medical_expiry?' · expires '+jobDate(hr.medical_expiry):''}</td></tr>
-      <tr><td>Passport</td><td>${hr.passport_expiry?'expires '+jobDate(hr.passport_expiry):'—'}</td></tr></tbody></table>`:'<div class="muted">Nothing on file yet.</div>'}
+      <tr><td>Passport</td><td>${hr.passport_expiry?'expires '+jobDate(hr.passport_expiry):'—'}</td></tr>
+      <tr><td>Copies</td><td>${[['Passport',hr.passport_file],['A1',hr.a1_file],['Medical card',hr.medical_file]].filter(x=>x[1]).map(x=>`<a href="#" onclick="event.preventDefault();eiOpenStaff('${jss(x[1])}')">📄 ${x[0]}</a>`).join(' · ')||'<span class="muted">None attached. Add them with the button below.</span>'}</td></tr></tbody></table>`:'<div class="muted">Nothing on file yet.</div>'}
     <div style="margin-top:10px"><button class="btn-ghost" onclick="openEngHr('${jss(w.full_name)}')">${hr?'Edit':'Add'} safety &amp; travel details</button></div></div>`;
 }
 /* Rates */
