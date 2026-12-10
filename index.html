@@ -427,6 +427,7 @@ tr[onclick]{cursor:pointer}
 .previewbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 28px;font-size:13px;font-weight:700;color:#04121f}
 .previewbar.client{background:linear-gradient(135deg,#38bdf8,#22c55e)}
 .previewbar.supplier{background:linear-gradient(135deg,#f59e0b,#fb7185)}
+.previewbar.engineer{background:linear-gradient(135deg,#a78bfa,#38bdf8)}
 .previewbar select{padding:5px 9px;border-radius:8px;border:1px solid rgba(4,18,31,.25);background:rgba(255,255,255,.85);color:#04121f;font-family:inherit;font-weight:700;font-size:13px}
 .previewbar .spacer{flex:1}
 .previewbar button{border:0;border-radius:999px;padding:6px 14px;background:#04121f;color:#fff;font-family:inherit;font-weight:700;font-size:12.5px;cursor:pointer}
@@ -1905,6 +1906,100 @@ function tmSettingsCard(){
       <button class="${TM.on?'btn':'btn-ghost'}" style="width:auto" onclick="tmToggle(${TM.on?'false':'true'})">${TM.on?'Turn test mode off':'Turn test mode on'}</button></div></div>`;
 }
 
+/* ================= VIEW AS ENGINEER (Directors / System Admin) =================
+   From an engineer's record: shows the exact menu and pages that engineer sees in
+   their own login. Jobs, photos, risks and POs come from the server as that engineer;
+   RAMS and reports are narrowed here to the ones they can see. Read-only: nothing
+   can be submitted, signed or changed while previewing. */
+let ENGPREVIEW=null;
+async function enterEngineerPreview(wid){
+  if(!PROFILE||PROFILE.role!=='admin') return;
+  try{ await poEnsurePerms(); }catch(e){}
+  if(!jobCan('users.manage')) return alert('Only Directors and System Admin can view as an engineer.');
+  const w=(PPL&&PPL.workers||[]).find(x=>x.id===wid); if(!w) return;
+  const src=pplSrc(w)||{}, email=String(src.email||'').trim();
+  const [tm,hr,pf]=await Promise.all([
+    sb.from('job_team').select('job_id').eq('worker_id',wid).is('removed_at',null),
+    sb.from('report_hours').select('report_type,report_id').eq('worker_id',wid).limit(5000),
+    email?sb.from('profiles').select('id,role').ilike('email',email.replace(/[\\%_]/g,c=>'\\'+c)):Promise.resolve({data:[]})]);
+  const login=((pf&&pf.data)||[]).find(p=>p.role==='engineer');
+  ENGPREVIEW={wid, name:w.full_name||'', email, profileId:login?login.id:null,
+    jobs:new Set(((tm&&tm.data)||[]).map(t=>t.job_id)), hours:new Set(((hr&&hr.data)||[]).map(h=>h.report_type+':'+h.report_id)),
+    real:{PROFILE, MYPERMS, CLIENT, VIEW, ENG_ALL}};
+  PROFILE={...PROFILE, role:'engineer', full_name:w.full_name, email:email||PROFILE.email, id:login?login.id:'00000000-0000-0000-0000-000000000000', staff_role:null, client_id:null};
+  MYPERMS=[]; VIEW='internal';
+  document.body.classList.remove('client'); document.body.classList.add('engpreview');
+  engPreviewReset(); closeForm();
+  renderShell(); window.scrollTo(0,0); go('myjobs');
+}
+function engPreviewReset(){ MYJOBS=null; MYREPS=null; MYINV=null; MYRAMS=null; MYPHOTOS=null; MYRISKS=null; MYPREF=null; ENGCTX=null; ENG_ALL=true; ENG_ALLDATA={}; }
+async function exitEngineerPreview(){
+  if(!ENGPREVIEW) return;
+  const r=ENGPREVIEW.real, wid=ENGPREVIEW.wid; ENGPREVIEW=null;
+  PROFILE=r.PROFILE; MYPERMS=r.MYPERMS; CLIENT=r.CLIENT; VIEW=r.VIEW;
+  document.body.classList.remove('engpreview'); engPreviewReset(); ENG_ALL=r.ENG_ALL; closeForm();
+  try{ document.querySelectorAll('#ramsDoc,.modal-bg').forEach(x=>x.remove()); }catch(e){}
+  if(CLIENT) await loadClientData();
+  renderShell(); openPersonRecord(wid);
+}
+function engPreviewBar(){
+  if(!ENGPREVIEW) return '';
+  return `<div class="previewbar engineer"><span>👁 Viewing as engineer:</span><b>${esc(ENGPREVIEW.name)}</b><span style="font-weight:600;opacity:.8">· read-only, nothing can be changed${ENGPREVIEW.profileId?'':' · they have no login yet'}</span><span class="spacer"></span><button onclick="exitEngineerPreview()">✕ Exit preview</button></div>`;
+}
+/* the same rule the database uses for an engineer's reports */
+function engPreviewSees(type,r){
+  const P=ENGPREVIEW; if(!P||!r) return true;
+  if(P.profileId && r.created_by===P.profileId) return true;
+  if(r.job_id && P.jobs.has(r.job_id)) return true;
+  if(P.hours.has(type+':'+r.id)) return true;
+  const n=String(P.name||'').trim().toLowerCase(), who=String(r.engineer||r.supervisor||'').toLowerCase();
+  return n.length>=4 && who.includes(n);
+}
+function engPreviewNo(){ alert('This is a preview of '+(ENGPREVIEW?ENGPREVIEW.name:'the engineer')+'’s view, so nothing can be added, signed or changed.\n\nClick “Exit preview” at the top to go back.'); }
+/* My RAMS as that engineer: issued RAMS on their jobs, and older versions they signed */
+async function engPreviewRams(){
+  const P=ENGPREVIEW, ids=[...P.jobs];
+  if(!ids.length) return [];
+  const [rr,jj]=await Promise.all([sb.from('job_rams').select('*').in('job_id',ids), sb.from('jobs').select('id,job_ref,title,site_id').in('id',ids)]);
+  if(rr.error) throw rr.error;
+  const rams=(rr.data||[]).filter(x=>x.status!=='draft');
+  const sg=rams.length?await sb.from('rams_signatures').select('rams_id,worker_id').in('rams_id',rams.map(x=>x.id)):{data:[]};
+  const signed=new Set(((sg&&sg.data)||[]).filter(s=>s.worker_id===P.wid).map(s=>s.rams_id));
+  const sids=[...new Set((jj.data||[]).map(j=>j.site_id).filter(Boolean))];
+  const st=sids.length?await sb.from('sites').select('id,name').in('id',sids):{data:[]};
+  return rams.filter(x=>x.status==='issued'||signed.has(x.id)).map(x=>{ const j=(jj.data||[]).find(y=>y.id===x.job_id)||{};
+    return {id:x.id, job_id:x.job_id, job_ref:j.job_ref||'', job_title:j.title||'', template_code:x.template_code, version:x.version, status:x.status,
+      site:(((st&&st.data)||[]).find(s=>s.id===j.site_id)||{}).name||'', signed:signed.has(x.id)}; });
+}
+(function(){
+  const wrap=(name,fn)=>{ const orig=window[name]; if(typeof orig!=='function') return; window[name]=fn(orig); };
+  // every engineer-portal call is made as the engineer being previewed (the server only allows reading)
+  wrap('epCall',o=>async function(body){ return o(ENGPREVIEW?{...body, asWorker:ENGPREVIEW.wid}:body); });
+  wrap('myRamsLoad',o=>async function(){
+    if(!ENGPREVIEW) return o.apply(this,arguments);
+    try{ await ramsLoadTpl(); MYRAMS=await engPreviewRams(); }catch(e){ MYRAMS=[]; MYRAMS.err=e.message||String(e); }
+    if(CURRENT==='myrams') go('myrams');
+  });
+  wrap('engAllLoad',o=>async function(page){
+    if(!ENGPREVIEW) return o.apply(this,arguments);
+    const t=ENG_RPT_TABLE[page];
+    const r=await sb.from(t[0]).select('*').order('submitted_at',{ascending:false}).limit(1000);
+    ENG_ALLDATA[page]=r.error?{error:r.error.message}:(r.data||[]).filter(x=>engPreviewSees(t[1],x)).slice(0,300);
+    if(CURRENT===page) go(page);
+  });
+  wrap('loadClientData',o=>async function(){
+    const out=await o.apply(this,arguments);
+    if(ENGPREVIEW && typeof DATA==='object' && DATA){
+      [['callouts','callout'],['shifts','shift'],['progress','install'],['daily','daily']].forEach(([k,t])=>{ if(Array.isArray(DATA[k])) DATA[k]=DATA[k].filter(r=>engPreviewSees(t,r)); });
+      DATA.drafts=[];
+    }
+    return out;
+  });
+  // nothing can be written while previewing
+  ['openForm','openInstallForm','engNewReport','engNewGo','eiForm','jpAddForm','mrAddForm','ramsSignMine','myPrefSave'].forEach(n=>
+    wrap(n,o=>function(){ if(ENGPREVIEW){ engPreviewNo(); return; } return o.apply(this,arguments); }));
+})();
+
 /* ============ SETUP SCREEN (config not filled in yet) ============ */
 function renderSetup(){
   el('root').innerHTML=`<div class="center"><div class="authcard">
@@ -2249,13 +2344,15 @@ function renderShell(){
       ${supplierNav}
       ${clientNav}
       ${staffNav}
-      <div class="side-foot">Signed in as<br><b>${esc(PROFILE.full_name||PROFILE.email)}</b><br>${esc((PROFILE.role||'client').toUpperCase())}</div>
-      <button class="logout" id="logoutBtn">Sign out</button>
+      ${ENGPREVIEW?`<div class="side-foot">Previewing as<br><b>${esc(ENGPREVIEW.name)}</b><br>ENGINEER</div>
+      <button class="logout" onclick="exitEngineerPreview()">✕ Exit preview</button>`:`<div class="side-foot">Signed in as<br><b>${esc(PROFILE.full_name||PROFILE.email)}</b><br>${esc((PROFILE.role||'client').toUpperCase())}</div>
+      <button class="logout" id="logoutBtn">Sign out</button>`}
     </aside>
     <div class="navscrim" onclick="document.body.classList.remove('nav-open')"></div>
     <div class="main">
       ${(isAdmin && isClient)?`<div class="previewbar client"><span>👁 Viewing as client:</span>${CLIENTS.length>1?`<select onchange="previewClient(this.value)">${CLIENTS.map(c=>`<option value="${c.id}" ${CLIENT&&c.id===CLIENT.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`:`<b>${esc(CLIENT?CLIENT.name:'')}</b>`}<span class="spacer"></span><button onclick="setView('internal')">✕ Exit preview</button></div>`:''}
       ${(isAdmin && SUPPREVIEW)?`<div class="previewbar supplier"><span>🚚 Viewing as supplier:</span>${SUPPLIERS.length>1?`<select onchange="enterSupplierPreview(this.value)">${SUPPLIERS.map(x=>`<option value="${x.id}" ${x.id===SUPPREVIEW?'selected':''}>${esc(x.name)}</option>`).join('')}</select>`:`<b>${esc(SUPPLIER?SUPPLIER.name:'')}</b>`}<span class="spacer"></span><button onclick="setView('internal')">✕ Exit preview</button></div>`:''}
+      ${engPreviewBar()}
       <div class="topbar">
         <button class="hamburger" onclick="document.body.classList.toggle('nav-open')">☰</button>
         <div class="tbtitle"><div class="crumb">${esc(isSupplier?(SUPPLIER?SUPPLIER.name:'Supplier'):PROFILE.role==='engineer'?'Mercury':(CLIENT?CLIENT.name:'No client'))}</div><h2 id="pageTitle">Programme Overview</h2></div>
@@ -2273,7 +2370,7 @@ function renderShell(){
   if(!window.__notifBound){ window.__notifBound=true; document.addEventListener('click',e=>{ const w=el('notifWrap'); if(w && !w.contains(e.target)) w.classList.remove('open'); }); }
   if(CLIENT) document.body.style.setProperty('--brand', CLIENT.brand_color||'#22c55e');
   applySavedTheme();
-  el('logoutBtn').addEventListener('click', async ()=>{ await sb.auth.signOut(); location.reload(); });
+  if(el('logoutBtn')) el('logoutBtn').addEventListener('click', async ()=>{ await sb.auth.signOut(); location.reload(); });
   const cs=el('cliSelect');
   if(cs) cs.addEventListener('change', async e=>{ CLIENT=CLIENTS.find(c=>c.id===e.target.value); await loadClientData(); renderShell(); go(CURRENT); });
 }
@@ -11153,7 +11250,7 @@ function pagePersonRec(){
   setTimeout(pplAfter,30);
   return `<div class="sechead"><button class="btn-ghost" style="padding:4px 10px" onclick="go('engineers')">← Engineers</button>
       <div style="display:flex;gap:10px;align-items:center;margin-left:6px">${pplAvatar(w,40)}<div><h3 style="margin:0">${esc(w.full_name)}</h3><div class="muted" style="font-size:12px">${esc(s.trade||'')}${w.supplier_id&&w.worker_type!=='employed'?' · '+esc(pplSupplierName(w.supplier_id)):''}</div></div></div>
-      <span class="sub">${pplTypeChip(w.worker_type)} ${pplActive(w)?'':'<span class="chip grey">Left</span>'} ${r==='red'?'<span class="chip red">Expired card</span>':r==='amber'?'<span class="chip amber">Card expiring</span>':''}</span><span class="line"></span>${tdBtn('engineer',w.id,w.full_name)}</div>
+      <span class="sub">${pplTypeChip(w.worker_type)} ${pplActive(w)?'':'<span class="chip grey">Left</span>'} ${r==='red'?'<span class="chip red">Expired card</span>':r==='amber'?'<span class="chip amber">Card expiring</span>':''}</span><span class="line"></span>${(w.engineer_id||w.supplier_engineer_id)?`<button class="edit-btn" title="See the platform exactly as ${esc(w.full_name)} sees it in their own login (read-only)" onclick="enterEngineerPreview('${w.id}')">👁 View as engineer</button>`:''}${tdBtn('engineer',w.id,w.full_name)}</div>
     <div class="jtabs" id="precTabs" style="margin-bottom:12px">${PREC_TABS.filter(t=>(t[0]!=='rates'||jobCan('cost_rates.view')) && (t[0]!=='invoicing'||w.worker_type!=='employed'||w.supplier_id)).map(([k,l])=>`<button class="jtab ${PREC.tab===k?'on':''}" data-t="${k}" onclick="pplTab('${k}')">${l}${k==='cards'?` <span class="muted" style="font-weight:500">${pplCards(w.id).length||''}</span>`:''}</button>`).join('')}</div>
     <div id="precPane">${pplPaneHtml()}</div>`;
 }
@@ -11220,7 +11317,7 @@ async function pplLoginFill(){
       <button class="btn-ghost" style="padding:4px 9px" onclick="pplLoginPassword('${out.login.id}')">Reset password</button>
       ${out.login.active?`<button class="btn-ghost" style="padding:4px 9px;color:var(--red)" onclick="pplLoginAccess('${out.login.id}',false)">Remove access</button>`:`<button class="btn-ghost" style="padding:4px 9px" onclick="pplLoginAccess('${out.login.id}',true)">Restore access</button>`}</div>
       <div style="margin-top:8px"><button class="btn-ghost" style="padding:4px 10px" onclick="pplDigestTest()">📧 Email them a summary now</button> <span class="muted" style="font-size:12px">They also get one automatically (weekdays 5pm if anything’s new, Fridays 3pm look-ahead) unless they switch it off.</span></div>
-      <div class="muted" style="font-size:12px;margin-top:6px">They see <b>My jobs</b>, <b>My RAMS</b> and <b>My reports</b> for jobs whose team they’re on${w.worker_type==='self_employed'?', and <b>My POs &amp; invoices</b>':''}. If you change their email above, their login stops matching — make a new login with the new email.</div>`;
+      <div class="muted" style="font-size:12px;margin-top:6px">They see <b>My jobs</b>, <b>Job Photos</b>, <b>My RAMS</b>, the <b>Risk Register</b> and their reports for jobs whose team they’re on${w.worker_type==='self_employed'?', and <b>My POs &amp; invoices</b>':''}. Use <b>👁 View as engineer</b> at the top to see it as they do. If you change their email above, their login stops matching — make a new login with the new email.</div>`;
   box.innerHTML=head+pw+body+'<div class="savemsg" id="pplLoginMsg"></div>';
 }
 async function pplDigestTest(){
