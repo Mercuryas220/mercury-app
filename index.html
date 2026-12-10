@@ -428,6 +428,21 @@ tr[onclick]{cursor:pointer}
 .previewbar.client{background:linear-gradient(135deg,#38bdf8,#22c55e)}
 .previewbar.supplier{background:linear-gradient(135deg,#f59e0b,#fb7185)}
 .previewbar.engineer{background:linear-gradient(135deg,#a78bfa,#38bdf8)}
+.sch-ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sch-wrap{overflow-x:auto;padding:8px}
+table.sch{border-collapse:separate;border-spacing:3px;width:100%;min-width:760px;table-layout:fixed;user-select:none}
+table.sch th{font-size:11.5px;color:var(--muted);font-weight:600;text-align:left;padding:4px}
+table.sch th.today{color:var(--cyan)}
+.sch-n{width:150px;font-size:13px;padding:4px 6px;vertical-align:top}
+.sch-t{width:92px;font-size:11.5px;color:var(--muted);vertical-align:top;line-height:1.5}.sch-t b{color:var(--text)}
+td.sch-c{border:1px solid var(--line);border-radius:8px;min-height:44px;height:44px;padding:3px;vertical-align:top}
+td.sch-c.today{border-color:var(--cyan)}td.sch-c.wknd{background:rgba(127,127,127,.05)}td.sch-c.sel{background:rgba(34,193,176,.18);border-color:var(--cyan)}
+.sch-b{border:1.5px solid;border-radius:6px;padding:2px 5px;font-size:11px;line-height:1.25;margin-bottom:2px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sch-r{border-radius:6px;padding:1px 5px;font-size:11px;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sch-r.ok{background:#97C459;color:#173404}.sch-r.lo{background:#EF9F27;color:#412402}.sch-r.no{background:#F7C1C1;color:#501313}.sch-r.un{background:rgba(127,127,127,.18);color:var(--text)}
+.sch-off{background:rgba(127,127,127,.22);color:var(--text);border-radius:6px;padding:1px 5px;font-size:11px;margin-bottom:2px;cursor:pointer}
+.sch-name{font-size:12px;line-height:1.35;padding:1px 0}
+.sch-leg{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--muted);align-items:center}
 .previewbar select{padding:5px 9px;border-radius:8px;border:1px solid rgba(4,18,31,.25);background:rgba(255,255,255,.85);color:#04121f;font-family:inherit;font-weight:700;font-size:13px}
 .previewbar .spacer{flex:1}
 .previewbar button{border:0;border-radius:999px;padding:6px 14px;background:#04121f;color:#fff;font-family:inherit;font-weight:700;font-size:12.5px;cursor:pointer}
@@ -1668,7 +1683,7 @@ function pageMyJobs(){
   if(MYJOBS.error) return emptyState('⚠','Couldn’t load your jobs',esc(MYJOBS.error)+`<div style="margin-top:10px"><button class="btn-ghost" onclick="MYJOBS=null;go('myjobs')">Try again</button></div>`);
   if(!MYJOBS.linked) return myNotLinked('🧰 My jobs');
   const jobs=MYJOBS.jobs||[];
-  if(!jobs.length) return `<div class="sechead"><h3>🧰 My jobs</h3><span class="line"></span></div>`+myPrefHtml()+emptyState('🧰','No jobs yet','Jobs appear here when the office adds you to a job’s team.');
+  if(!jobs.length) return `<div class="sechead"><h3>🧰 My jobs</h3><span class="line"></span></div>`+myPrefHtml()+`<div class="card" style="margin-bottom:12px"><h4 style="margin:0 0 8px">🗓 My schedule</h4><div id="mySchedBox">${mySchedHtml()}</div></div>`+emptyState('🧰','No jobs yet','Jobs appear here when the office adds you to a job’s team.');
   const grp=k=>jobs.filter(j=>myJobBucket(j)===k).sort((a,b)=>String(a.my_start||a.start_date||'').localeCompare(String(b.my_start||b.start_date||'')));
   const card=j=>`<div class="card" style="margin-bottom:10px;cursor:pointer" onclick="myJobView('${j.id}')"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <div style="flex:1;min-width:220px"><div style="font-weight:800">${esc(j.job_ref||'')} · ${esc(j.title||'')}</div>
@@ -1677,6 +1692,7 @@ function pageMyJobs(){
   const sec=(t,list)=>list.length?`<div style="font-weight:700;margin:14px 0 8px">${t} <span class="muted" style="font-weight:500">${list.length}</span></div>${list.map(card).join('')}`:'';
   return `<div class="sechead"><h3>🧰 My jobs</h3><span class="sub">Jobs you’re on the team for</span><span class="line"></span><button class="btn-ghost" onclick="MYJOBS=null;go('myjobs')">Refresh</button></div>
     ${myPrefHtml()}
+    <div class="card" style="margin-bottom:12px"><h4 style="margin:0 0 8px">🗓 My schedule</h4><div id="mySchedBox">${mySchedHtml()}</div></div>
     ${sec('On now',grp('now'))}${sec('Coming up',grp('upcoming'))}${sec('Finished',grp('past').reverse())}`;
 }
 /* summary emails: the engineer chooses how often */
@@ -1686,7 +1702,7 @@ async function myPrefFill(){
   const box=el('myPrefBox'); if(!box) return;
   if(MYPREF===null){ const r=await epCall({action:'getPrefs'}); MYPREF=r.ok?r.frequency:'both'; }
   const b2=el('myPrefBox'); if(!b2) return;
-  b2.innerHTML=`<select id="myPref" style="width:auto;min-width:300px" onchange="myPrefSave(this.value)">${[['both','Daily (5pm, if anything new) and Friday look-ahead'],['daily','Daily only (5pm, if anything new)'],['weekly','Friday look-ahead only'],['off','Off']].map(o=>`<option value="${o[0]}" ${MYPREF===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select> <span id="myPrefMsg" class="savemsg"></span>`;
+  b2.innerHTML=`<select id="myPref" style="width:100%;max-width:420px" onchange="myPrefSave(this.value)">${[['both','Daily (5pm, if anything new) and Friday look-ahead'],['daily','Daily only (5pm, if anything new)'],['weekly','Friday look-ahead only'],['off','Off']].map(o=>`<option value="${o[0]}" ${MYPREF===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select> <span id="myPrefMsg" class="savemsg"></span>`;
 }
 async function myPrefSave(f){ const r=await epCall({action:'setPrefs',frequency:f}); const m=el('myPrefMsg'); if(r.ok){ MYPREF=r.frequency; if(m){ m.textContent='✓ Saved'; m.className='savemsg ok'; } } else if(m){ m.textContent=r.message; m.className='savemsg err'; } }
 function myJobView(id){
@@ -1971,7 +1987,7 @@ async function enterEngineerPreview(wid){
   engPreviewReset(); closeForm();
   renderShell(); window.scrollTo(0,0); go('myjobs');
 }
-function engPreviewReset(){ MYJOBS=null; MYREPS=null; MYINV=null; MYRAMS=null; MYPHOTOS=null; MYRISKS=null; MYPREF=null; ENGCTX=null; ENG_ALL=true; ENG_ALLDATA={}; }
+function engPreviewReset(){ MYSCHED=null; MYJOBS=null; MYREPS=null; MYINV=null; MYRAMS=null; MYPHOTOS=null; MYRISKS=null; MYPREF=null; ENGCTX=null; ENG_ALL=true; ENG_ALLDATA={}; }
 async function exitEngineerPreview(){
   if(!ENGPREVIEW) return;
   const r=ENGPREVIEW.real, wid=ENGPREVIEW.wid; ENGPREVIEW=null;
@@ -2289,6 +2305,428 @@ async function edocRemove(id){
   EDOCS=null; PINV=null; try{ await loadSuppliers(); }catch(e){} const pn=el('precPane'); if(pn) pn.innerHTML=pplPaneHtml();
 }
 
+/* ======================= LABOUR SCHEDULE =======================
+   Weekly / fortnightly grid: people down the side, days across.
+   • Drag across empty cells (or tap one) to book; drag a booking to move it (hold Ctrl / Alt to copy it).
+   • Planned bookings (outlined, a colour per job) sit above what was reported that day:
+       green = shift report / timesheet hours match · amber = different · red = planned, nothing reported.
+   • Booking someone adds them to the job's team (database trigger). Agency engineers' bookings
+     keep their agency booking (supplier_assignments) up to date; "to fill" places create one per place.
+   • Clients see a simple version on their portal (names and numbers per day, no times). */
+let SCH={start:null, days:7, data:null, loading:false, f:{type:'all', q:'', job:'', booked:false}};
+const SCH_COLS=[['#EEEDFE','#534AB7','#3C3489'],['#E1F5EE','#0F6E56','#085041'],['#FAECE7','#993C1D','#712B13'],['#E6F1FB','#185FA5','#0C447C'],['#FBEAF0','#993556','#72243E'],['#FAEEDA','#854F0B','#633806'],['#EAF3DE','#3B6D11','#27500A'],['#FCEBEB','#A32D2D','#791F1F']];
+function schCol(jobId){ let h=0; String(jobId||'').split('').forEach(c=>h=(h*31+c.charCodeAt(0))>>>0); return SCH_COLS[h%SCH_COLS.length]; }
+function schDates(){ const a=[], d0=parseYmd(SCH.start); for(let i=0;i<SCH.days;i++){ const d=new Date(d0); d.setDate(d.getDate()+i); a.push(ymd(d)); } return a; }
+function schAdd(ds,n){ const d=parseYmd(ds); d.setDate(d.getDate()+n); return ymd(d); }
+function schHrs(st,en,br){ const m=t=>{ const p=String(t||'0:0').split(':').map(Number); return p[0]*60+(p[1]||0); }; let x=m(en)-m(st); if(x<=0) x+=1440; return Math.max(0,Math.round((x-(Number(br)||0))/60*100)/100); }
+function schT(t){ return String(t||'').slice(0,5); }
+function schFmtH(h){ return (Math.round(Number(h||0)*10)/10).toString().replace(/\.0$/,'')+'h'; }
+function schCan(){ return jobCan('jobs.edit'); }
+function schShift(st){ const h=Number(String(st||'0').slice(0,2)); return (h>=18||h<5)?'Nights':'Days'; }
+function schWorker(id){ return ((PPL&&PPL.workers)||[]).find(w=>w.id===id)||null; }
+function schJob(id){ return ((JOBREG||[]).find(j=>j.id===id))||null; }
+function schJobs(){ return (JOBREG||[]).filter(j=>!j.archived_at && !['closed','cancelled','complete','completed','invoiced'].includes(String(j.status||'').toLowerCase())).sort((a,b)=>String(a.job_ref).localeCompare(String(b.job_ref))); }
+function schSay(t,c){ const m=el('schMsg'); if(m){ m.textContent=t||''; m.className='savemsg '+(c||''); } }
+
+async function schLoad(){
+  if(SCH.loading) return; SCH.loading=true;
+  try{
+    const dates=schDates(), from=dates[0], to=dates[dates.length-1];
+    await Promise.all([pplLoad(), JOBREG===null?loadJobRegister():null, (jobCan('cost_rates.view')&&WORKERS===null)?loadWorkers():null, (!SUPPLIERS||!SUPPLIERS.length)?loadSuppliers():null]);
+    const q=(p)=>Promise.resolve(p).then(r=>{ if(r.error) throw r.error; return r.data||[]; });
+    const [rows, off, sh, co, pr, ts] = await Promise.all([
+      q(sb.from('labour_schedule').select('*').gte('work_date',from).lte('work_date',to).order('start_time')),
+      q(sb.from('worker_time_off').select('*').lte('from_date',to).gte('to_date',from)),
+      q(sb.from('shift_reports').select('id,job_id,shift_date').gte('shift_date',from).lte('shift_date',to)).catch(()=>[]),
+      q(sb.from('callout_reports').select('id,job_id,call_date').gte('call_date',from).lte('call_date',to)).catch(()=>[]),
+      q(sb.from('progress_reports').select('id,job_id,report_date').gte('report_date',from).lte('report_date',to)).catch(()=>[]),
+      q(sb.from('supplier_timesheets').select('*').gte('work_date',from).lte('work_date',to)).catch(()=>[])]);
+    const reps={}; sh.forEach(r=>reps['shift:'+r.id]={date:r.shift_date,job:r.job_id,type:'Shift'}); co.forEach(r=>reps['callout:'+r.id]={date:r.call_date,job:r.job_id,type:'Call-out'}); pr.forEach(r=>reps['install:'+r.id]={date:r.report_date,job:r.job_id,type:'Install'});
+    const ids=[...sh.map(r=>r.id),...co.map(r=>r.id),...pr.map(r=>r.id)];
+    let hrs=[]; for(let i=0;i<ids.length;i+=150){ const part=await q(sb.from('report_hours').select('*').in('report_id',ids.slice(i,i+150))).catch(()=>[]); hrs=hrs.concat(part); }
+    const rep={};   // worker|date -> {h, types:Set, jobs:Set}
+    const addRep=(wid,date,h,type,job)=>{ if(!wid||!date) return; const k=wid+'|'+String(date).slice(0,10); const x=rep[k]||(rep[k]={h:0,types:new Set(),jobs:new Set()}); x.h+=Number(h||0); x.types.add(type); if(job) x.jobs.add(job); };
+    hrs.forEach(h=>{ const r=reps[h.report_type+':'+h.report_id]; if(r) addRep(h.worker_id,r.date,Number(h.hours||0)+Number(h.ot_hours||0),r.type,r.job); });
+    const bySe={}; ((PPL&&PPL.workers)||[]).forEach(w=>{ if(w.supplier_engineer_id) bySe[w.supplier_engineer_id]=w.id; });
+    ts.forEach(t=>{ if(t.status==='Rejected') return; addRep(bySe[t.engineer_id],t.work_date,tsHours(t),'Timesheet',null); });
+    // agency "to fill" places that the agency has now named: move them onto that engineer
+    const asgIds=[...new Set(rows.filter(r=>!r.worker_id&&r.assignment_id).map(r=>r.assignment_id))];
+    const asgs=asgIds.length?await q(sb.from('supplier_assignments').select('*').in('id',asgIds)).catch(()=>[]):[];
+    if(schCan()) for(const a of asgs){ const wid=a.engineer_id&&bySe[a.engineer_id]; if(wid){ const u=await sb.from('labour_schedule').update({worker_id:wid}).eq('assignment_id',a.id).is('worker_id',null).select('id'); (u.data||[]).forEach(x=>{ const r=rows.find(y=>y.id===x.id); if(r) r.worker_id=wid; }); } }
+    SCH.data={from,to,rows,off,rep,asgs};
+  }catch(e){ SCH.data={error:e.message||String(e)}; }
+  SCH.loading=false;
+  if(CURRENT==='labsched') go('labsched');
+}
+function schRefresh(){ SCH.data=null; go('labsched'); }
+function schMove(n){ SCH.start=schAdd(SCH.start,n*7); schRefresh(); }
+
+/* ---------- the page ---------- */
+function pageLabSchedule(){
+  if(PROFILE.role!=='admin') return emptyState('🔒','Mercury staff only','');
+  if(!SCH.start) SCH.start=ymd(mondayOf(new Date()));
+  if(!SCH.data){ schLoad(); return sectionH('Schedule')+'<div class="card">Loading the schedule…</div>'; }
+  const D=SCH.data;
+  if(D.error) return sectionH('Schedule')+`<div class="card">Couldn’t load the schedule: ${esc(D.error)}${/labour_schedule|worker_time_off/.test(D.error)?'<div class="muted" style="margin-top:6px">Run SQL file 28 in Supabase first.</div>':''}</div>`;
+  const dates=schDates(), today=ymd(new Date()), can=schCan(), costs=jobCan('cost_rates.view');
+  const dn=d=>parseYmd(d).toLocaleDateString('en-GB',{weekday:'short',day:'numeric'});
+  // rows: people, then agency places still to fill
+  let people=((PPL&&PPL.workers)||[]).filter(w=>w.active!==false);
+  const f=SCH.f, booked=new Set(D.rows.filter(r=>r.worker_id).map(r=>r.worker_id));
+  if(f.type!=='all') people=people.filter(w=>w.worker_type===f.type);
+  if(f.q){ const qq=f.q.toLowerCase(); people=people.filter(w=>(w.full_name+' '+((pplSrc(w)||{}).trade||'')).toLowerCase().includes(qq)); }
+  if(f.job){ const onJob=new Set(D.rows.filter(r=>r.job_id===f.job&&r.worker_id).map(r=>r.worker_id)); people=people.filter(w=>onJob.has(w.id)); }
+  if(f.booked) people=people.filter(w=>booked.has(w.id));
+  people.sort((a,b)=>(booked.has(b.id)-booked.has(a.id))||String(a.full_name).localeCompare(String(b.full_name)));
+  const places=[...new Set(D.rows.filter(r=>!r.worker_id&&r.assignment_id&&(!f.job||r.job_id===f.job)).map(r=>r.assignment_id))].map(id=>{ const a=(D.asgs||[]).find(x=>x.id===id)||{}, r0=D.rows.find(r=>r.assignment_id===id)||{}; return {id, a, trade:r0.trade||'Engineer', sup:((SUPPLIERS||[]).find(s=>s.id===(a.supplier_id||r0.supplier_id))||{}).name||'Agency'}; });
+  const rows=[...people.map(w=>({key:w.id, w})), ...places.map(p=>({key:'A:'+p.id, p}))];
+  const cellRows=(key,d)=>D.rows.filter(r=>(key.startsWith('A:')?(!r.worker_id&&r.assignment_id===key.slice(2)):r.worker_id===key)&&r.work_date===d&&(!f.job||r.job_id===f.job));
+  const rate=(w,r)=>{ if(!w) { const a=(D.asgs||[]).find(x=>x.id===r.assignment_id)||{}; return Number(a.charge_rate||0)*Number(r.hours||0); }
+    if(w.worker_type==='agency'){ const a=((SDATA&&SDATA.assignments)||[]).find(x=>x.id===r.assignment_id)||{}; return Number(a.charge_rate||0)*Number(r.hours||0); }
+    const wr=(typeof workerRateOn==='function'&&WRATES)?workerRateOn(w.id,r.work_date):null; if(!wr) return 0; return wr.rate_basis==='day'?Number(wr.rate||0):Number(wr.rate||0)*Number(r.hours||0); };
+  const chip=r=>{ const j=schJob(r.job_id)||{}, c=schCol(r.job_id);
+    return `<div class="sch-b" draggable="${can}" data-id="${r.id}" ondragstart="schDragStart(event,'${r.id}')" onclick="event.stopPropagation();schEdit('${r.id}')" title="${esc((j.job_ref||'')+' – '+(j.title||'')+(r.notes?' · '+r.notes:''))}" style="border-color:${c[1]};color:${c[2]};background:${c[0]}"><b>${esc(j.job_ref||'Job')}</b><br>${schT(r.start_time)}–${schT(r.end_time)}</div>`; };
+  const repChip=(key,d,plan)=>{ if(key.startsWith('A:')) return ''; const x=D.rep[key+'|'+d]; const h=x?Math.round(x.h*10)/10:null; const t=x?[...x.types].join(' + '):'';
+    if(plan>0){ if(h==null){ return d<today?`<div class="sch-r no">No report</div>`:''; } return `<div class="sch-r ${Math.abs(h-plan)<=0.5?'ok':'lo'}" title="Planned ${schFmtH(plan)}, reported ${schFmtH(h)}">${esc(t)} ${schFmtH(h)}</div>`; }
+    return h!=null?`<div class="sch-r un" title="Reported but not on the schedule">${esc(t)} ${schFmtH(h)}</div>`:''; };
+  const offOn=(wid,d)=>D.off.find(o=>o.worker_id===wid&&o.from_date<=d&&o.to_date>=d);
+  let dayTot=dates.map(()=>({n:0,h:0})), grand={h:0,r:0,c:0};
+  const body=rows.map((row,ri)=>{
+    let ph=0, rh=0, cost=0;
+    const cells=dates.map((d,di)=>{ const rs=cellRows(row.key,d), plan=rs.reduce((a,r)=>a+Number(r.hours||0),0); ph+=plan; rs.forEach(r=>cost+=rate(row.w,r));
+      if(rs.length){ dayTot[di].n++; dayTot[di].h+=plan; }
+      if(row.w){ const x=D.rep[row.key+'|'+d]; if(x) rh+=x.h; }
+      const off=row.w&&offOn(row.w.id,d);
+      return `<td class="sch-c${d===today?' today':''}${parseYmd(d).getDay()%6===0?' wknd':''}" data-r="${ri}" data-d="${di}" data-k="${row.key}" data-date="${d}" ondragover="event.preventDefault()" ondrop="schDrop(event,'${row.key}','${d}')">
+        ${off?`<div class="sch-off" onclick="event.stopPropagation();schOffEdit('${off.id}')">${esc(off.kind)}</div>`:''}${rs.map(chip).join('')}${repChip(row.key,d,plan)}</td>`; }).join('');
+    grand.h+=ph; grand.r+=rh; grand.c+=cost;
+    const nm=row.w?`<b>${esc(row.w.full_name)}</b><div class="muted" style="font-size:11px">${esc(((PPL_TYPES[row.w.worker_type]||[row.w.worker_type])[0])||'')}${(pplSrc(row.w)||{}).trade?' · '+esc(pplSrc(row.w).trade):''}</div>`
+      :`<b>${esc(row.p.trade)}</b> <span class="chip amber" style="font-size:10px">to fill</span><div class="muted" style="font-size:11px">${esc(row.p.sup)}</div>`;
+    return `<tr><td class="sch-n">${nm}</td>${cells}<td class="sch-t">${ph?`Plan <b>${schFmtH(ph)}</b>`:''}${row.w&&rh?`<br>Reported <b>${schFmtH(rh)}</b>`:''}${costs&&cost?`<br><span class="muted">£${Math.round(cost).toLocaleString('en-GB')}</span>`:''}</td></tr>`;
+  }).join('');
+  const jobsOn=[...new Set(D.rows.map(r=>r.job_id))].map(schJob).filter(Boolean);
+  const ctl=`<div class="sch-ctl">
+    <button class="btn-ghost" onclick="schMove(-1)" aria-label="Previous week">‹</button>
+    <b style="min-width:170px;text-align:center">${parseYmd(dates[0]).toLocaleDateString('en-GB',{day:'numeric',month:'short'})} – ${parseYmd(dates[dates.length-1]).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</b>
+    <button class="btn-ghost" onclick="schMove(1)" aria-label="Next week">›</button>
+    <button class="btn-ghost" onclick="SCH.start=ymd(mondayOf(new Date()));schRefresh()">This week</button>
+    <div class="seg"><button class="${SCH.days===7?'on':''}" onclick="SCH.days=7;schRefresh()">Week</button><button class="${SCH.days===14?'on':''}" onclick="SCH.days=14;schRefresh()">2 weeks</button></div>
+    <span style="flex:1"></span>
+    ${can?`<button class="btn-ghost" onclick="schOffForm()">🌴 Time off</button><button class="btn-ghost" onclick="schCopyWeek()">⧉ Copy last week</button><button class="btn" style="width:auto" onclick="schBook()">＋ Book</button>`:''}
+  </div>
+  <div class="sch-ctl obform" style="margin-top:8px">
+    <input placeholder="Search name or trade" value="${esc(f.q)}" style="max-width:220px" oninput="SCH.f.q=this.value;clearTimeout(window.__schQ);window.__schQ=setTimeout(()=>go('labsched'),300)">
+    <select style="max-width:170px" onchange="SCH.f.type=this.value;go('labsched')"><option value="all">Everyone</option>${Object.entries(PPL_TYPES).filter(([k])=>k!=='unclassified').map(([k,v])=>`<option value="${k}" ${f.type===k?'selected':''}>${esc(v[0])}</option>`).join('')}</select>
+    <select style="max-width:240px" onchange="SCH.f.job=this.value;go('labsched')"><option value="">All jobs</option>${jobsOn.map(j=>`<option value="${j.id}" ${f.job===j.id?'selected':''}>${esc(j.job_ref+' – '+(j.title||''))}</option>`).join('')}</select>
+    <label style="display:flex;gap:6px;align-items:center;font-weight:400;font-size:13px"><input type="checkbox" style="width:auto" ${f.booked?'checked':''} onchange="SCH.f.booked=this.checked;go('labsched')"> Only people booked</label>
+  </div>`;
+  const legend=`<div class="sch-leg"><span><span class="sch-b" style="display:inline-block;border-color:#534AB7;color:#3C3489;background:#EEEDFE;line-height:1.2"><b>J-0000</b><br>07:00–17:00</span> planned (a colour per job)</span><span><span class="sch-r ok" style="display:inline-block">Shift 9.5h</span> report matches</span><span><span class="sch-r lo" style="display:inline-block">Shift 8h</span> different hours</span><span><span class="sch-r no" style="display:inline-block">No report</span> planned, nothing reported</span><span><span class="sch-r un" style="display:inline-block">Shift 8h</span> reported, not planned</span></div>`;
+  const tip=can?`<div class="muted" style="font-size:12px;margin:6px 0 8px">Drag across empty days (or tap a day) to book. Drag a booking to move it; hold Ctrl or Alt while dropping to copy it. Click a booking to change or remove it.</div>`:'';
+  return `<div class="sechead"><h3>🗓 Schedule</h3><span class="sub">Who is on which job, and when</span><span class="line"></span></div>${ctl}${tip}
+    <div class="card sch-wrap"><table class="sch" id="schGrid" onmousedown="schSelStart(event)"><thead><tr><th class="sch-n">Person</th>${dates.map(d=>`<th class="${d===today?'today':''}">${dn(d)}</th>`).join('')}<th class="sch-t">Total</th></tr></thead>
+      <tbody>${body||`<tr><td colspan="${dates.length+2}" class="muted" style="padding:14px">Nobody matches. Clear the filters, or add engineers under Engineers.</td></tr>`}</tbody>
+      <tfoot><tr><td class="sch-n muted">On site</td>${dayTot.map(t=>`<td class="sch-c muted" style="font-size:11.5px">${t.n?`<b>${t.n}</b> ${t.n===1?'person':'people'}<br>${schFmtH(t.h)}`:''}</td>`).join('')}<td class="sch-t">Plan <b>${schFmtH(grand.h)}</b><br>Reported <b>${schFmtH(grand.r)}</b>${costs&&grand.c?`<br><span class="muted">£${Math.round(grand.c).toLocaleString('en-GB')}</span>`:''}</td></tr></tfoot></table></div>
+    ${legend}<span class="savemsg" id="schMsg"></span>`;
+}
+
+/* ---------- drag to select empty days → book ---------- */
+let SCH_SEL=null;
+function schSelStart(e){
+  if(!schCan()) return; const td=e.target.closest('td.sch-c'); if(!td||e.target.closest('.sch-b,.sch-off')||!td.dataset.k) return;
+  e.preventDefault(); SCH_SEL={r0:+td.dataset.r,d0:+td.dataset.d,r1:+td.dataset.r,d1:+td.dataset.d}; schSelPaint();
+  const mv=ev=>{ const t=document.elementFromPoint(ev.clientX,ev.clientY); const c=t&&t.closest&&t.closest('td.sch-c'); if(c&&c.dataset.k){ SCH_SEL.r1=+c.dataset.r; SCH_SEL.d1=+c.dataset.d; schSelPaint(); } };
+  const up=()=>{ document.removeEventListener('mousemove',mv); document.removeEventListener('mouseup',up); const s=SCH_SEL; SCH_SEL=null;
+    const cells=[...document.querySelectorAll('#schGrid td.sch-c.sel')]; cells.forEach(c=>c.classList.remove('sel'));
+    const keys=[...new Set(cells.map(c=>c.dataset.k))], ds=[...new Set(cells.map(c=>c.dataset.date))].sort();
+    if(!keys.length) return;
+    const ws=keys.filter(k=>!k.startsWith('A:'));
+    schBook({workers:ws, from:ds[0], to:ds[ds.length-1], days:ds}); };
+  document.addEventListener('mousemove',mv); document.addEventListener('mouseup',up);
+}
+function schSelPaint(){ const s=SCH_SEL; if(!s) return; const [ra,rb]=[Math.min(s.r0,s.r1),Math.max(s.r0,s.r1)], [da,db]=[Math.min(s.d0,s.d1),Math.max(s.d0,s.d1)];
+  document.querySelectorAll('#schGrid td.sch-c[data-k]').forEach(c=>{ const r=+c.dataset.r, d=+c.dataset.d; c.classList.toggle('sel',r>=ra&&r<=rb&&d>=da&&d<=db); }); }
+
+/* ---------- drag a booking to move / copy it ---------- */
+function schDragStart(e,id){ if(!schCan()) return e.preventDefault(); e.dataTransfer.setData('text/plain',id); e.dataTransfer.effectAllowed='copyMove'; }
+async function schDrop(e,key,date){
+  e.preventDefault(); if(!schCan()) return;
+  const id=e.dataTransfer.getData('text/plain'); const r=(SCH.data.rows||[]).find(x=>x.id===id); if(!r) return;
+  const copy=e.ctrlKey||e.altKey||e.metaKey;
+  const toPlace=key.startsWith('A:'); if(toPlace && key.slice(2)!==r.assignment_id) return schSay('Agency places to fill can only move along their own row.','err');
+  if(!toPlace && !r.worker_id) return schSay('Agency places to fill can only move along their own row.','err');
+  const wid=toPlace?null:key;
+  if(!copy && r.work_date===date && r.worker_id===wid) return;
+  if(wid && !(await schClashOk([{worker_id:wid,work_date:date,start_time:r.start_time,end_time:r.end_time,ignore:copy?null:r.id}]))) return;
+  const row={job_id:r.job_id, worker_id:wid, work_date:date, start_time:r.start_time, end_time:r.end_time, break_mins:r.break_mins, notes:r.notes, assignment_id:toPlace?r.assignment_id:null, supplier_id:r.supplier_id, trade:r.trade, group_id:r.group_id};
+  schSay(copy?'Copying…':'Moving…');
+  const res=copy?await schInsert([row]):await schWrite(()=>sb.from('labour_schedule').update({worker_id:row.worker_id, work_date:date, assignment_id:toPlace?r.assignment_id:(wid===r.worker_id?r.assignment_id:null)}).eq('id',r.id).select(),row);
+  if(!res.ok) return schSay(res.message,'err');
+  await schAgencySync([{worker_id:r.worker_id,job_id:r.job_id,assignment_id:r.assignment_id},{worker_id:wid,job_id:r.job_id}]);
+  schRefresh();
+}
+
+/* ---------- saving (one person at a time, so a blocked card doesn't stop the rest) ---------- */
+async function schWrite(fn,row){
+  let r=await fn();
+  if(r.error && /Compliance block/.test(r.error.message)){
+    const nm=(schWorker(row.worker_id)||{}).full_name||'This person';
+    if(!jobCan('compliance.override')) return {ok:false, blocked:true, message:`${nm}: ${r.error.message.replace(/\.? A Director can override this with a reason/,'')}. Ask a Director to override it, or update the card first.`};
+    const why=prompt(`${r.error.message.replace(/\. A Director can override this with a reason/,'')}.\n\nOverride as a Director? Give the reason (it is kept on the job):`);
+    if(!why||!why.trim()) return {ok:false, blocked:true, message:`${nm} not booked: compliance block not overridden.`};
+    row.override_reason=why.trim(); r=await fn(true);
+  }
+  if(r.error) return {ok:false, message:'Not saved: '+r.error.message};
+  return {ok:true, data:r.data};
+}
+async function schInsert(rows){
+  const byW={}; rows.forEach(r=>{ (byW[r.worker_id||r.assignment_id]=byW[r.worker_id||r.assignment_id]||[]).push(r); });
+  const msgs=[]; let n=0;
+  for(const k of Object.keys(byW)){ const list=byW[k];
+    const res=await schWrite(()=>sb.from('labour_schedule').insert(list.map(x=>({...x, override_reason:list[0].override_reason||null}))).select('id'), list[0]);
+    if(res.ok) n+=list.length; else msgs.push(res.message); }
+  return {ok:!msgs.length||n>0, n, message:msgs.join(' ')};
+}
+/* clash check: already booked at the same time, or on time off */
+async function schClashOk(rows){
+  const ws=[...new Set(rows.map(r=>r.worker_id).filter(Boolean))]; if(!ws.length) return true;
+  const ds=rows.map(r=>r.work_date).sort(), from=ds[0], to=ds[ds.length-1];
+  const [ex,off]=await Promise.all([sb.from('labour_schedule').select('id,worker_id,work_date,start_time,end_time,job_id').in('worker_id',ws).gte('work_date',from).lte('work_date',to),
+    sb.from('worker_time_off').select('*').in('worker_id',ws).lte('from_date',to).gte('to_date',from)]);
+  const m=t=>{ const p=String(t).split(':').map(Number); return p[0]*60+(p[1]||0); };
+  const over=(a,b)=>{ let a0=m(a.start_time),a1=m(a.end_time),b0=m(b.start_time),b1=m(b.end_time); if(a1<=a0)a1+=1440; if(b1<=b0)b1+=1440; return a0<b1&&b0<a1; };
+  const lines=[];
+  rows.forEach(r=>{ if(!r.worker_id) return; const nm=(schWorker(r.worker_id)||{}).full_name||'';
+    (ex.data||[]).filter(x=>x.worker_id===r.worker_id&&x.work_date===r.work_date&&x.id!==r.ignore&&over(x,r)).forEach(x=>lines.push(`${nm} – ${jobDate(r.work_date)}: already on ${(schJob(x.job_id)||{}).job_ref||'a job'} ${schT(x.start_time)}–${schT(x.end_time)}`));
+    (off.data||[]).filter(o=>o.worker_id===r.worker_id&&o.from_date<=r.work_date&&o.to_date>=r.work_date).forEach(o=>lines.push(`${nm} – ${jobDate(r.work_date)}: ${o.kind}`)); });
+  if(!lines.length) return true;
+  return confirm('Check before booking:\n\n'+[...new Set(lines)].slice(0,15).join('\n')+(lines.length>15?`\n…and ${lines.length-15} more`:'')+'\n\nBook anyway?');
+}
+
+/* ---------- agency bookings follow the schedule ---------- */
+async function schAgencySync(pairs){
+  const seen=new Set();
+  for(const p of pairs){ if(!p) continue;
+    const w=p.worker_id?schWorker(p.worker_id):null;
+    try{
+      if(w && w.supplier_engineer_id){
+        const key=w.id+'|'+p.job_id; if(seen.has(key)) continue; seen.add(key);
+        const r=await sb.from('labour_schedule').select('id,work_date,start_time,assignment_id').eq('worker_id',w.id).eq('job_id',p.job_id).order('work_date');
+        const rows=r.data||[];
+        let asgId=(rows.find(x=>x.assignment_id)||{}).assignment_id||p.assignment_id||null;
+        if(!asgId){ const a=await sb.from('supplier_assignments').select('id,status').eq('engineer_id',w.supplier_engineer_id).eq('job_id',p.job_id).not('status','in','(Cancelled,Complete)').limit(1); asgId=(a.data&&a.data[0]||{}).id||null; }
+        if(!rows.length){ if(asgId) await sb.from('supplier_assignments').update({status:'Cancelled'}).eq('id',asgId).eq('status','Booked'); continue; }
+        const j=schJob(p.job_id)||{}, se=((SDATA&&SDATA.engineers)||[]).find(e=>e.id===w.supplier_engineer_id)||{id:w.supplier_engineer_id};
+        const upd={start_date:rows[0].work_date, end_date:rows[rows.length-1].work_date, shift:schShift(rows[0].start_time)};
+        if(asgId){ await sb.from('supplier_assignments').update(upd).eq('id',asgId); }
+        else { const sid=w.supplier_id||se.supplier_id; if(!sid) continue;
+          const ins=await sb.from('supplier_assignments').insert({...upd, supplier_id:sid, engineer_id:w.supplier_engineer_id, job_id:p.job_id, client_id:j.client_id||null, site_id:j.site_id||null, title:j.title||j.job_ref||'Job', charge_rate:(typeof resolveRates==='function'?resolveRates(se).cost:null), status:'Booked'}).select('id').single();
+          if(ins.data){ asgId=ins.data.id; await notifySupplier(sid,'assignment','New job assigned: '+(j.title||j.job_ref||'Job'),'sup_jobs','Booked for '+(w.full_name||'your engineer')+' — '+jobDate(upd.start_date)+(upd.end_date!==upd.start_date?' to '+jobDate(upd.end_date):'')); } }
+        if(asgId) await sb.from('labour_schedule').update({assignment_id:asgId}).eq('worker_id',w.id).eq('job_id',p.job_id).is('assignment_id',null);
+      } else if(!p.worker_id && p.assignment_id){
+        const r=await sb.from('labour_schedule').select('work_date,start_time').eq('assignment_id',p.assignment_id).order('work_date'); const rows=r.data||[];
+        if(!rows.length) await sb.from('supplier_assignments').update({status:'Cancelled'}).eq('id',p.assignment_id).eq('status','Booked');
+        else await sb.from('supplier_assignments').update({start_date:rows[0].work_date, end_date:rows[rows.length-1].work_date, shift:schShift(rows[0].start_time)}).eq('id',p.assignment_id);
+      }
+    }catch(e){ console.warn('agency sync',e); }
+  }
+}
+
+/* ---------- book ---------- */
+function schBook(pre){
+  if(!schCan()) return; pre=pre||{};
+  const jobs=schJobs(), dates=schDates(), from=pre.from||dates[0], to=pre.to||schAdd(dates[0],4);
+  const sel=new Set(pre.workers||[]);
+  const ws=((PPL&&PPL.workers)||[]).filter(w=>w.active!==false).sort((a,b)=>String(a.full_name).localeCompare(String(b.full_name)));
+  const agencies=(SUPPLIERS||[]).filter(s=>s.status!=='Inactive'&&(/labour|agency/i.test(String(s.supplier_type||''))||((SDATA&&SDATA.engineers)||[]).some(e=>e.supplier_id===s.id))).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  const wkd=pre.days&&pre.days.length?new Set(pre.days.map(d=>(parseYmd(d).getDay()+6)%7)):new Set([0,1,2,3,4]);
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
+  wrap.innerHTML=`<div class="modal" style="max-width:640px"><div class="modal-h"><h3>Book labour</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b">
+      <div class="fld"><label>Job <span class="req">*</span></label><select id="sb_job"><option value="">— choose the job —</option>${jobs.map(j=>`<option value="${j.id}" ${SCH.f.job===j.id?'selected':''}>${esc(j.job_ref+' – '+(j.title||''))}</option>`).join('')}</select></div>
+      <div class="fld"><label>People <span class="muted" style="font-weight:400" id="sb_cnt"></span></label>
+        <input id="sb_q" placeholder="Search" oninput="schBookFilter()" style="margin-bottom:6px">
+        <div id="sb_people" style="max-height:190px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px 10px">${ws.map(w=>`<label class="sb-p" data-n="${esc((w.full_name+' '+((pplSrc(w)||{}).trade||'')+' '+w.worker_type).toLowerCase())}" style="display:flex;gap:8px;align-items:center;font-weight:400;font-size:13px;padding:3px 0"><input type="checkbox" value="${w.id}" ${sel.has(w.id)?'checked':''} style="width:auto" onchange="schBookCount()"> ${esc(w.full_name)} <span class="muted" style="font-size:11.5px">${esc(((PPL_TYPES[w.worker_type]||[''])[0])||'')}${(pplSrc(w)||{}).trade?' · '+esc(pplSrc(w).trade):''}</span></label>`).join('')}</div></div>
+      <details style="margin:-2px 0 10px"><summary style="cursor:pointer;font-size:13px">＋ Agency labour to fill (the agency names them)</summary>
+        <div class="frow" style="margin-top:8px"><div class="fld"><label>Agency</label><select id="sb_ag"><option value="">—</option>${agencies.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div>
+          <div class="fld"><label>Trade</label><input id="sb_tr" placeholder="Electrician"></div><div class="fld" style="max-width:110px"><label>How many</label><input id="sb_n" type="number" min="0" max="30" value="0" oninput="schBookCount()"></div></div></details>
+      <div class="frow"><div class="fld"><label>From <span class="req">*</span></label><input type="date" id="sb_from" value="${from}" oninput="schBookCount()"></div><div class="fld"><label>To <span class="req">*</span></label><input type="date" id="sb_to" value="${to}" oninput="schBookCount()"></div></div>
+      <div class="fld"><label>Days</label><div style="display:flex;gap:10px;flex-wrap:wrap">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((d,i)=>`<label style="display:flex;gap:5px;align-items:center;font-weight:400;font-size:13px"><input type="checkbox" class="sb-d" value="${i}" ${wkd.has(i)?'checked':''} style="width:auto" onchange="schBookCount()"> ${d}</label>`).join('')}</div></div>
+      <div class="frow"><div class="fld"><label>Start <span class="req">*</span></label><input type="time" id="sb_st" value="07:00" oninput="schBookCount()"></div><div class="fld"><label>Finish <span class="req">*</span></label><input type="time" id="sb_en" value="17:00" oninput="schBookCount()"></div>
+        <div class="fld"><label>Unpaid break (mins)</label><input type="number" id="sb_br" min="0" max="240" step="5" value="30" oninput="schBookCount()"></div></div>
+      <div class="fld"><label>Note</label><input id="sb_note" placeholder="Optional, e.g. nights from Wednesday"></div>
+      <div class="note" id="sb_sum" style="font-size:12.5px"></div>
+    </div>
+    <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn" id="sbGo" style="width:auto" onclick="schBookSave()">Book</button></div><div class="savemsg" id="saveMsg" style="padding-bottom:14px"></div></div>`;
+  document.body.appendChild(wrap); schBookCount();
+}
+function schBookFilter(){ const q=val('sb_q').toLowerCase(); document.querySelectorAll('#sb_people .sb-p').forEach(l=>{ l.style.display=!q||l.dataset.n.includes(q)?'flex':'none'; }); }
+function schBookDays(){ const from=val('sb_from'), to=val('sb_to'); if(!from||!to||to<from) return []; const on=new Set([...document.querySelectorAll('.sb-d:checked')].map(x=>+x.value)); const out=[]; for(let d=from; d<=to && out.length<120; d=schAdd(d,1)) if(on.has((parseYmd(d).getDay()+6)%7)) out.push(d); return out; }
+function schBookCount(){ const ws=[...document.querySelectorAll('#sb_people input:checked')].length, n=Number(val('sb_n')||0), ds=schBookDays(), h=schHrs(val('sb_st'),val('sb_en'),val('sb_br'));
+  if(el('sb_cnt')) el('sb_cnt').textContent=ws?`· ${ws} chosen`:''; if(el('sb_sum')) el('sb_sum').innerHTML=`<b>${(ws+n)*ds.length}</b> booking${(ws+n)*ds.length===1?'':'s'} · ${schFmtH(h)} a day each · <b>${schFmtH(h*(ws+n)*ds.length)}</b> in total`; }
+async function schBookSave(){
+  const job=val('sb_job'), ws=[...document.querySelectorAll('#sb_people input:checked')].map(x=>x.value), n=Math.max(0,Math.min(30,Number(val('sb_n')||0))), ag=val('sb_ag'), tr=val('sb_tr')||'Engineer';
+  const ds=schBookDays(), st=val('sb_st'), en=val('sb_en'), br=Number(val('sb_br')||0), note=val('sb_note')||null;
+  if(!job) return msg('Choose the job.','err'); if(!ws.length&&!n) return msg('Choose at least one person.','err'); if(n&&!ag) return msg('Choose the agency for the places to fill.','err');
+  if(!ds.length) return msg('No days chosen between those dates.','err'); if(!st||!en) return msg('Add the start and finish times.','err');
+  if(schHrs(st,en,br)<=0) return msg('The break is longer than the shift.','err');
+  const gid=(crypto.randomUUID?crypto.randomUUID():String(Date.now()));
+  const rows=[]; ws.forEach(w=>ds.forEach(d=>rows.push({job_id:job, worker_id:w, work_date:d, start_time:st, end_time:en, break_mins:br, notes:note, group_id:gid})));
+  if(!(await schClashOk(rows))) return;
+  el('sbGo').disabled=true; msg('Booking…');
+  const res=rows.length?await schInsert(rows):{ok:true,n:0,message:''};
+  // agency places to fill: one agency booking per place
+  let placed=0; const j=schJob(job)||{};
+  for(let k=0;k<n;k++){
+    const rate=(RATECARD||[]).find(r=>r.scope==='trade'&&String(r.trade||'').toLowerCase()===tr.toLowerCase());
+    const a=await sb.from('supplier_assignments').insert({supplier_id:ag, engineer_id:null, job_id:job, client_id:j.client_id||null, site_id:j.site_id||null, title:`${tr} – ${j.title||j.job_ref||'Job'}`, start_date:ds[0], end_date:ds[ds.length-1], shift:schShift(st), charge_rate:rate&&rate.cost_rate!=null?Number(rate.cost_rate):null, status:'Booked'}).select('id').single();
+    if(a.error){ res.message=(res.message?res.message+' ':'')+'Agency booking not made: '+a.error.message; break; }
+    const ins=await sb.from('labour_schedule').insert(ds.map(d=>({job_id:job, worker_id:null, assignment_id:a.data.id, supplier_id:ag, trade:tr, work_date:d, start_time:st, end_time:en, break_mins:br, notes:note, group_id:gid})));
+    if(!ins.error) placed++;
+  }
+  if(placed) await notifySupplier(ag,'assignment',`${placed} × ${tr} to fill: ${j.title||j.job_ref||'Job'}`,'sup_jobs',`${jobDate(ds[0])}${ds.length>1?' to '+jobDate(ds[ds.length-1]):''}, ${st}–${en}. Please assign your engineers.`);
+  await schAgencySync(ws.map(w=>({worker_id:w,job_id:job})));
+  if(!res.ok && !placed){ el('sbGo').disabled=false; return msg(res.message,'err'); }
+  closeForm(); schRefresh(); if(res.message) setTimeout(()=>alert('Booked, but:\n\n'+res.message),300);
+}
+
+/* ---------- change / remove a booking ---------- */
+function schEdit(id){
+  const r=(SCH.data.rows||[]).find(x=>x.id===id); if(!r) return; const can=schCan(), j=schJob(r.job_id)||{}, w=schWorker(r.worker_id);
+  const grp=r.group_id?(SCH.data.rows||[]).filter(x=>x.group_id===r.group_id&&(x.worker_id||null)===(r.worker_id||null)&&(x.assignment_id||null)===(r.assignment_id||null)):[r];
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
+  wrap.innerHTML=`<div class="modal" style="max-width:520px"><div class="modal-h"><h3>${esc(w?w.full_name:(r.trade||'Engineer')+' (to fill)')} · ${jobDate(r.work_date)}</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b">
+      <div class="fld"><label>Job</label><select id="se_job" ${can?'':'disabled'}>${schJobs().concat(schJobs().some(x=>x.id===r.job_id)?[]:[j]).filter(x=>x&&x.id).map(x=>`<option value="${x.id}" ${x.id===r.job_id?'selected':''}>${esc(x.job_ref+' – '+(x.title||''))}</option>`).join('')}</select></div>
+      <div class="frow"><div class="fld"><label>Start</label><input type="time" id="se_st" value="${schT(r.start_time)}" ${can?'':'disabled'}></div><div class="fld"><label>Finish</label><input type="time" id="se_en" value="${schT(r.end_time)}" ${can?'':'disabled'}></div><div class="fld"><label>Break (mins)</label><input type="number" id="se_br" value="${r.break_mins||0}" ${can?'':'disabled'}></div></div>
+      <div class="fld"><label>Note</label><input id="se_note" value="${esc(r.notes||'')}" ${can?'':'disabled'}></div>
+      ${grp.length>1&&can?`<label style="display:flex;gap:8px;align-items:center;font-weight:400;font-size:13px"><input type="checkbox" id="se_all" style="width:auto"> Apply to all ${grp.length} days of this booking (${jobDate(grp[0].work_date)} – ${jobDate(grp[grp.length-1].work_date)})</label>`:''}
+      ${r.assignment_id&&!r.worker_id?'<div class="note" style="font-size:12px;margin-top:8px">The agency hasn’t named anyone for this place yet. Once they do, it moves onto that person’s row.</div>':''}
+    </div>
+    ${can?`<div class="modal-foot"><button class="btn-ghost" style="color:var(--red);margin-right:auto" onclick="schDel('${id}')">Remove</button><button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn" id="seGo" style="width:auto" onclick="schEditSave('${id}')">Save</button></div>`:''}<div class="savemsg" id="saveMsg" style="padding-bottom:14px"></div></div>`;
+  document.body.appendChild(wrap);
+}
+function schGroupOf(r){ return (el('se_all')&&el('se_all').checked)?(SCH.data.rows||[]).filter(x=>x.group_id===r.group_id&&(x.worker_id||null)===(r.worker_id||null)&&(x.assignment_id||null)===(r.assignment_id||null)):[r]; }
+async function schEditSave(id){
+  const r=(SCH.data.rows||[]).find(x=>x.id===id); if(!r) return; const ids=schGroupOf(r).map(x=>x.id);
+  const upd={job_id:val('se_job'), start_time:val('se_st'), end_time:val('se_en'), break_mins:Number(val('se_br')||0), notes:val('se_note')||null};
+  if(schHrs(upd.start_time,upd.end_time,upd.break_mins)<=0) return msg('The break is longer than the shift.','err');
+  el('seGo').disabled=true;
+  const res=await schWrite(()=>sb.from('labour_schedule').update(upd).in('id',ids).select('id'),{worker_id:r.worker_id});
+  if(!res.ok){ el('seGo').disabled=false; return msg(res.message,'err'); }
+  await schAgencySync([{worker_id:r.worker_id,job_id:r.job_id,assignment_id:r.assignment_id},{worker_id:r.worker_id,job_id:upd.job_id,assignment_id:r.job_id===upd.job_id?r.assignment_id:null}]);
+  closeForm(); schRefresh();
+}
+async function schDel(id){
+  const r=(SCH.data.rows||[]).find(x=>x.id===id); if(!r) return; const ids=schGroupOf(r).map(x=>x.id);
+  if(!confirm(`Remove ${ids.length===1?'this booking':'these '+ids.length+' bookings'}? They stay on the job’s team until you remove them there.`)) return;
+  const d=await sb.from('labour_schedule').delete().in('id',ids); if(d.error) return msg('Not removed: '+d.error.message,'err');
+  await schAgencySync([{worker_id:r.worker_id,job_id:r.job_id,assignment_id:r.assignment_id}]);
+  closeForm(); schRefresh();
+}
+
+/* ---------- copy last week ---------- */
+async function schCopyWeek(){
+  const dates=schDates(), from=schAdd(dates[0],-7), to=schAdd(dates[0],-1);
+  const r=await sb.from('labour_schedule').select('*').gte('work_date',from).lte('work_date',to).not('worker_id','is',null);
+  const src=r.data||[]; if(!src.length) return alert('Nothing was booked the week before to copy.');
+  const have=new Set((SCH.data.rows||[]).map(x=>x.worker_id+'|'+x.job_id+'|'+x.work_date));
+  const gid=(crypto.randomUUID?crypto.randomUUID():String(Date.now()));
+  const rows=src.map(x=>({job_id:x.job_id, worker_id:x.worker_id, work_date:schAdd(x.work_date,7), start_time:x.start_time, end_time:x.end_time, break_mins:x.break_mins, notes:x.notes, group_id:gid}))
+    .filter(x=>!have.has(x.worker_id+'|'+x.job_id+'|'+x.work_date) && (SCH.data.off||[]).every(o=>!(o.worker_id===x.worker_id&&o.from_date<=x.work_date&&o.to_date>=x.work_date)));
+  if(!rows.length) return alert('Everything from last week is already on this week.');
+  if(!confirm(`Copy ${rows.length} booking${rows.length===1?'':'s'} from last week onto this week? People on time off are skipped. Agency places still to fill aren’t copied.`)) return;
+  schSay('Copying…'); const res=await schInsert(rows);
+  await schAgencySync([...new Set(rows.map(x=>x.worker_id+'|'+x.job_id))].map(k=>({worker_id:k.split('|')[0],job_id:k.split('|')[1]})));
+  schRefresh(); if(res.message) setTimeout(()=>alert('Copied, but:\n\n'+res.message),300);
+}
+
+/* ---------- time off ---------- */
+function schOffForm(){
+  const ws=((PPL&&PPL.workers)||[]).filter(w=>w.active!==false).sort((a,b)=>String(a.full_name).localeCompare(String(b.full_name))), d=schDates()[0];
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
+  wrap.innerHTML=`<div class="modal" style="max-width:480px"><div class="modal-h"><h3>Time off</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b"><div class="fld"><label>Person <span class="req">*</span></label><select id="so_w"><option value="">—</option>${ws.map(w=>`<option value="${w.id}">${esc(w.full_name)}</option>`).join('')}</select></div>
+      <div class="frow"><div class="fld"><label>From</label><input type="date" id="so_f" value="${d}"></div><div class="fld"><label>To</label><input type="date" id="so_t" value="${d}"></div></div>
+      <div class="frow"><div class="fld"><label>Type</label><select id="so_k">${['Holiday','Sick','Training','Unavailable'].map(k=>`<option>${k}</option>`).join('')}</select></div><div class="fld"><label>Note</label><input id="so_n"></div></div></div>
+    <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn" style="width:auto" onclick="schOffSave()">Save</button></div><div class="savemsg" id="saveMsg" style="padding-bottom:14px"></div></div>`;
+  document.body.appendChild(wrap);
+}
+async function schOffSave(){
+  const row={worker_id:val('so_w'), from_date:val('so_f'), to_date:val('so_t'), kind:val('so_k'), note:val('so_n')||null};
+  if(!row.worker_id) return msg('Choose the person.','err'); if(!row.from_date||!row.to_date||row.to_date<row.from_date) return msg('Check the dates.','err');
+  const r=await sb.from('worker_time_off').insert(row); if(r.error) return msg('Not saved: '+r.error.message,'err');
+  const b=await sb.from('labour_schedule').select('id').eq('worker_id',row.worker_id).gte('work_date',row.from_date).lte('work_date',row.to_date);
+  closeForm(); schRefresh(); if((b.data||[]).length) setTimeout(()=>alert(`Saved. Note: they still have ${b.data.length} booking${b.data.length===1?'':'s'} in that time – move or remove ${b.data.length===1?'it':'them'} on the Schedule.`),300);
+}
+async function schOffEdit(id){
+  if(!schCan()) return; const o=(SCH.data.off||[]).find(x=>x.id===id); if(!o) return;
+  if(!confirm(`${(schWorker(o.worker_id)||{}).full_name||''}: ${o.kind} ${jobDate(o.from_date)}${o.to_date!==o.from_date?' – '+jobDate(o.to_date):''}${o.note?'\n'+o.note:''}\n\nRemove this time off?`)) return;
+  const r=await sb.from('worker_time_off').delete().eq('id',id); if(r.error) return alert(r.error.message); schRefresh();
+}
+
+/* ---------- client portal: who is due on site (no hours or times) ---------- */
+let CSCH={start:null, rows:null, err:null, cid:null};
+async function cschLoad(){
+  const from=CSCH.start, to=schAdd(from,6);
+  const r=await sb.rpc('client_schedule',{p_client:CLIENT?CLIENT.id:null, p_from:from, p_to:to});
+  CSCH.rows=r.error?[]:(r.data||[]); CSCH.err=r.error?r.error.message:null; CSCH.cid=CLIENT?CLIENT.id:null;
+  if(CURRENT==='rota') go('rota');
+}
+function cschMove(n){ CSCH.start=schAdd(CSCH.start,n*7); CSCH.rows=null; go('rota'); }
+function pageClientSchedule(){
+  if(!CSCH.start) CSCH.start=ymd(mondayOf(new Date()));
+  if(CSCH.rows===null||CSCH.cid!==(CLIENT?CLIENT.id:null)){ CSCH.rows=null; cschLoad(); return sectionH('Team on site')+'<div class="card">Loading…</div>'; }
+  if(CSCH.err) return sectionH('Team on site')+`<div class="card">Couldn’t load the schedule: ${esc(CSCH.err)}</div>`;
+  const dates=[]; for(let i=0;i<7;i++) dates.push(schAdd(CSCH.start,i)); const today=ymd(new Date());
+  const groups={}; CSCH.rows.forEach(r=>{ const k=r.job_id; (groups[k]=groups[k]||{ref:r.job_ref,title:r.job_title,site:r.site_name,days:{}}).days[r.work_date]=(groups[k].days[r.work_date]||new Set()).add(r.person); });
+  const keys=Object.keys(groups);
+  const head=`<div class="sch-ctl"><button class="btn-ghost" onclick="cschMove(-1)" aria-label="Previous week">‹</button><b>${parseYmd(dates[0]).toLocaleDateString('en-GB',{day:'numeric',month:'short'})} – ${parseYmd(dates[6]).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</b><button class="btn-ghost" onclick="cschMove(1)" aria-label="Next week">›</button><button class="btn-ghost" onclick="CSCH.start=ymd(mondayOf(new Date()));CSCH.rows=null;go('rota')">This week</button>
+    ${PROFILE.role==='admin'?`<span style="flex:1"></span><button class="btn-ghost" onclick="go('labsched')">Plan on the Schedule →</button>`:''}</div>`;
+  if(!keys.length) return `<div class="sechead"><h3>👷 Team on site</h3><span class="sub">Who Mercury has booked onto your site</span><span class="line"></span></div>${head}`+emptyState('📅','No one booked this week','Use ‹ › to look at other weeks.');
+  return `<div class="sechead"><h3>👷 Team on site</h3><span class="sub">Who Mercury has booked onto your site${PROFILE.role==='admin'?' · clients see names and numbers only, no times':''}</span><span class="line"></span></div>${head}
+    ${keys.map(k=>{ const g=groups[k]; return `<div class="card sch-wrap" style="margin-top:12px"><h4 style="margin:0 0 8px">${esc(g.ref)} – ${esc(g.title||'')}${g.site?` <span class="muted" style="font-weight:400">· ${esc(g.site)}</span>`:''}</h4>
+      <table class="sch"><thead><tr>${dates.map(d=>`<th class="${d===today?'today':''}">${parseYmd(d).toLocaleDateString('en-GB',{weekday:'short',day:'numeric'})}</th>`).join('')}</tr></thead>
+      <tbody><tr>${dates.map(d=>{ const s=g.days[d]; return `<td class="sch-c${d===today?' today':''}">${s?`<div style="font-weight:600;font-size:12px;margin-bottom:3px">${s.size} ${s.size===1?'person':'people'}</div>${[...s].sort().map(n=>`<div class="sch-name">${esc(n)}</div>`).join('')}`:''}</td>`; }).join('')}</tr></tbody></table></div>`; }).join('')}`;
+}
+
+/* ---------- a job's scheduled labour (Overview) ---------- */
+async function schJobSummary(jobId){
+  const box=el('jobSchedBox'); if(!box) return;
+  const today=ymd(new Date());
+  const r=await sb.from('labour_schedule').select('worker_id,assignment_id,work_date,hours').eq('job_id',jobId).gte('work_date',today);
+  if(r.error){ box.innerHTML=''; return; }
+  const rows=r.data||[]; if(!rows.length){ box.innerHTML=`<div class="muted" style="font-size:12.5px">Nobody is booked on the <a href="#" onclick="event.preventDefault();SCH.f.job='${jobId}';SCH.data=null;go('labsched')">Schedule</a> for this job from today.</div>`; return; }
+  if(jobCan('cost_rates.view')&&WORKERS===null) await loadWorkers();
+  const asgIds=[...new Set(rows.map(x=>x.assignment_id).filter(Boolean))];
+  const asg=asgIds.length?((await sb.from('supplier_assignments').select('id,charge_rate').in('id',asgIds)).data||[]):[];
+  let h=0, c=0, unknown=0; const ppl=new Set();
+  rows.forEach(x=>{ h+=Number(x.hours||0); ppl.add(x.worker_id||x.assignment_id);
+    const w=x.worker_id?schWorker(x.worker_id):null, a=asg.find(y=>y.id===x.assignment_id);
+    if(a&&a.charge_rate!=null&&(!w||w.worker_type==='agency')) c+=Number(a.charge_rate)*Number(x.hours||0);
+    else { const wr=(x.worker_id&&WRATES)?workerRateOn(x.worker_id,x.work_date):null; if(wr) c+=wr.rate_basis==='day'?Number(wr.rate||0):Number(wr.rate||0)*Number(x.hours||0); else unknown++; } });
+  const pnl=(typeof JOBPNL!=='undefined'&&JOBPNL&&JOBPNL[jobId])||null, fc=pnl&&pnl.forecast_final_cost!=null?Number(pnl.forecast_final_cost):null, actual=pnl&&pnl.actual!=null?Number(pnl.actual):null, committed=pnl&&pnl.committed!=null?Number(pnl.committed):null;
+  const costs=jobCan('cost_rates.view');
+  box.innerHTML=`<div style="display:flex;gap:18px;flex-wrap:wrap;font-size:13px;align-items:baseline">
+    <span>🗓 <b>Scheduled from today:</b> ${ppl.size} ${ppl.size===1?'person':'people'} · <b>${schFmtH(h)}</b> · last day ${jobDate(rows.map(x=>x.work_date).sort().pop())}</span>
+    ${costs?`<span><b>Labour still to come:</b> £${Math.round(c).toLocaleString('en-GB')}${unknown?` <span class="muted">(${unknown} booking${unknown===1?'':'s'} with no rate)</span>`:''}</span>`:''}
+    ${costs&&actual!=null?`<span><b>Cost so far + committed + scheduled:</b> £${Math.round(actual+(committed||0)+c).toLocaleString('en-GB')}${fc!=null?` <span class="muted">(forecast £${Math.round(fc).toLocaleString('en-GB')})</span>`:''}</span>`:''}
+    <a href="#" onclick="event.preventDefault();SCH.f.job='${jobId}';SCH.data=null;go('labsched')">Open on the Schedule →</a></div>`;
+}
+
+/* ---------- engineer login: My schedule (on My jobs) ---------- */
+let MYSCHED=null;
+async function mySchedLoad(){ const r=await epCall({action:'mySchedule'}); MYSCHED=r.ok?r:{error:r.message}; const b=el('mySchedBox'); if(b) b.innerHTML=mySchedHtml(); }
+function mySchedHtml(){
+  if(MYSCHED===null){ mySchedLoad(); return '<div class="muted">Loading your schedule…</div>'; }
+  if(MYSCHED.error||!MYSCHED.linked) return '';
+  const today=ymd(new Date()), rows=(MYSCHED.rows||[]).filter(r=>r.date>=today), off=MYSCHED.off||[];
+  if(!rows.length&&!off.length) return '<div class="muted" style="font-size:13px">Nothing booked for the next three weeks yet.</div>';
+  const days={}; rows.forEach(r=>(days[r.date]=days[r.date]||[]).push(r));
+  return Object.keys(days).sort().map(d=>`<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div style="font-weight:700;font-size:13.5px">${parseYmd(d).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})}${d===today?' <span class="chip cyan" style="font-size:10px">today</span>':''}</div>
+      ${days[d].map(r=>`<div style="font-size:13px;margin-top:2px"><b>${schT(r.start)}–${schT(r.end)}</b> · ${esc(r.job_ref)} ${esc(r.job_title)}${r.site?` <span class="muted">· ${esc(r.site)}</span>`:''}${r.notes?`<div class="muted" style="font-size:12px">${esc(r.notes)}</div>`:''}</div>`).join('')}</div>`).join('')
+    +off.map(o=>`<div class="muted" style="padding:8px 0;font-size:13px">🌴 ${esc(o.kind)}: ${jobDate(o.from_date)}${o.to_date!==o.from_date?' – '+jobDate(o.to_date):''}</div>`).join('');
+}
+
 /* ============ SETUP SCREEN (config not filled in yet) ============ */
 function renderSetup(){
   el('root').innerHTML=`<div class="center"><div class="authcard">
@@ -2527,6 +2965,7 @@ function renderShell(){
       ${nb('clients','🗂','Clients')}
       ${nl('📋 Jobs')}
       ${nb('jobreg','📋','Jobs')}
+      ${nb('labsched','🗓','Schedule')}
       ${nb('jobs','🚦','Job Status')}
       ${nb('risks','⚠','Risk Register')}
       ${nl('💷 Purchasing &amp; Finance')}
@@ -2547,7 +2986,7 @@ function renderShell(){
       </div>
       ${CLIENT?`${nl('🏢 '+esc(CLIENT.name))}
       ${nb('sites','▦','Progress')}
-      ${nb('rota','📆','Shift Rota')}
+      ${nb('rota','👷','Team on site')}
       ${nb('teams','👥','Site Team Profiles')}
       ${nb('callouts','🔧','Call-Out Reports')}
       ${nb('shifts','🗓','Shift Reports')}
@@ -2570,7 +3009,7 @@ function renderShell(){
       <button class="nav-btn active" data-page="overview"><span class="ic">◫</span> Overview</button>
       ${nb('sites','▦','Progress')}
       ${nb('teams','👥','Site Team Profiles')}
-      ${nb('rota','📆','Shift Rota')}
+      ${nb('rota','👷','Team on site')}
       ${nl('Reports')}
       ${nb('callouts','🔧','Call-Out Reports')}
       ${nb('shifts','🗓','Shift Reports')}
@@ -2610,7 +3049,7 @@ function renderShell(){
       <button class="nav-btn active" data-page="overview"><span class="ic">◫</span> Overview</button>
       <button class="nav-btn" data-page="sites"><span class="ic">▦</span> Sites &amp; Progress</button>
       <button class="nav-btn" data-page="schedule"><span class="ic">▤</span> Schedule</button>
-      <button class="nav-btn" data-page="rota"><span class="ic">📆</span> Shift Rota</button>
+      <button class="nav-btn" data-page="rota"><span class="ic">👷</span> Team on site</button>
       <button class="nav-btn" data-page="teams"><span class="ic">⛺</span> Teams &amp; Routes</button>
       <button class="nav-btn" data-page="installs"><span class="ic">🔩</span> Install Reports</button>
       ${opsNav}
@@ -2829,7 +3268,7 @@ function overviewNav(R){
   const cards=[
     navCard('sites','▦','Sites & Progress',`${R.total} site${R.total===1?'':'s'} · ${R.avg}% avg`),
     navCard('schedule','▤','Schedule','Install windows & milestones'),
-    navCard('rota','📆','Shift Rota', rota?`${rota} shift${rota===1?'':'s'} planned`:'Cover schedule'),
+    navCard('rota','👷','Team on site', 'Who is due on site'),
     navCard('installs','🔩','Install Reports', inst?`${inst} report${inst===1?'':'s'}`:'Daily M&E progress'),
     navCard('gallery','🖼','Photo & Video', media?`${media} item${media===1?'':'s'}`:'Site evidence'),
     navCard('project','📐','Project Plan', proj?`${proj} file${proj===1?'':'s'}`:'Drawings & docs'),
@@ -2940,6 +3379,9 @@ function rotaWeekDates(){ const a=[]; for(let i=0;i<7;i++){ const d=new Date(ROT
 function rotaMove(n){ ROTA_WEEK.setDate(ROTA_WEEK.getDate()+n*7); go('rota'); }
 function rotaToday(){ ROTA_WEEK=mondayOf(new Date()); go('rota'); }
 function pageRota(){
+  return pageClientSchedule();
+}
+function pageRotaOld(){
   const editor=isEditor();
   const week=rotaWeekDates(); const wk=week.map(ymd);
   const shifts=(DATA.rota||[]).filter(r=>wk.includes(String(r.shift_date||'').slice(0,10)));
@@ -5031,7 +5473,7 @@ async function loadHQ(){
     safe(sb.from('sites').select('id,client_id,code,city,country,status,progress_pct,planned_start,planned_end,team_id,crew').limit(5000)),
     safe(sb.from('crm_status').select('client_id,stage,next_follow_up,owner').limit(2000)),
     safe(sb.from('crm_opportunities').select('client_id,value,stage').limit(2000)),
-    safe(sb.from('rota_shifts').select('client_id,site_id,engineer,shift_date,shift_name,start_time,end_time,color').order('shift_date',{ascending:true}).limit(8000)),
+    safe(sb.rpc('client_schedule',{p_client:null,p_from:ymd(new Date(Date.now()-14*86400000)),p_to:ymd(new Date(Date.now()+48*86400000))}).then(r=>({data:(r.data||[]).map(x=>({client_id:x.client_id,site_id:x.site_id,engineer:x.person,shift_date:x.work_date,shift_name:x.job_ref,start_time:x.start_time,end_time:x.end_time,color:null}))}))),
     safe(sb.from('job_readiness').select('*').order('start_date',{ascending:true}).limit(3000)),
     safe(sb.from('shift_reports').select('id,client_id,site_id,site_name,engineer,work_completed,status,submitted_at,shift_date').order('submitted_at',{ascending:false}).limit(1500)),
     safe(sb.from('progress_reports').select('id,client_id,site_id,discipline,engineer,work_completed,progress_pct,submitted_at,report_date').order('submitted_at',{ascending:false}).limit(1500)),
@@ -6796,7 +7238,7 @@ async function ntfRemove(id){
 /* Pages that still show the client picked in the side menu (release 9) */
 const CLIENT_SCOPED_PAGES=['sites','schedule','rota','teams','callouts','shifts','installs','gallery','project','documents','notify','quotes','requests','reports','overview','completed','checkins'];
 const TITLES={hq:'HQ — Business Overview',digest:'Daily Digest',clients:'Clients',jobs:'Job Status — Mobilisation Control',completed:'Completed Works',crm:'Pipeline',pipeline:'Pipeline',command:'Command Centre',checkins:'Site Check-ins',engineers:'Engineers',personrec:'Engineer',compliance:'Compliance — Expiries & Right to Work',overview:'Programme Overview',sites:'Progress',schedule:'Schedule',rota:'Shift Rota',teams:'Site Team Profiles',installs:'Install Reports',risks:'Risk Register',callouts:'Call-Out Reports',shifts:'Shift Reports',reports:'Activity Feed',gallery:'Photo Evidence',analytics:'Analytics & Insights',documents:'Documents',notify:'Email Updates',project:'Project Plan',requests:'Work Requests',quotes:'Quote Requests',quality:'Quality & Handover',suppliers:'Suppliers — Labour Partners',finance:'Profit & Margins',sup_home:'Dashboard',sup_engineers:'Engineers',sup_jobs:'Bookings',sup_timesheets:'Timesheets',sup_feedback:'Performance & Feedback',sup_docs:'Compliance & Documents'};
-TITLES.enginv='Engineer invoices'; TITLES.myinv='My POs & invoices'; TITLES.myjobs='My jobs'; TITLES.myreports='My reports'; TITLES.jobphotos='Job Photos'; TITLES.myrisks='Risk Register';
+TITLES.labsched='Schedule'; TITLES.rota='Team on site'; TITLES.enginv='Engineer invoices'; TITLES.myinv='My POs & invoices'; TITLES.myjobs='My jobs'; TITLES.myreports='My reports'; TITLES.jobphotos='Job Photos'; TITLES.myrisks='Risk Register';
 function go(page){
   CURRENT=page;
   document.querySelectorAll('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
@@ -6824,6 +7266,7 @@ function go(page){
     else if(page==='myrisks')html=pageMyRisks();
     else if(page==='myreports')html=pageMyReports();
     else if(page==='enginv')html=pageEngInv();
+    else if(page==='labsched')html=pageLabSchedule();
     else if(page==='sup_pos')html=pageSupPOs();
     else if(page==='sup_company')html=pageSupCompany();
     else if(page==='finance')html=pageFinance();
@@ -6850,7 +7293,7 @@ function go(page){
     else if(page==='overview')html=pageOverview();
     else if(page==='sites')html=(PROFILE.role==='engineer'?pageSites():pageProgress());
     else if(page==='schedule')html=(PROFILE.role==='engineer'?pageSchedule():(PROG.mode='timeline',pageProgress()));
-    else if(page==='rota')html=(PROFILE.role==='engineer'?pageRota():pageRotaTeam());
+    else if(page==='rota')html=pageClientSchedule();
     else if(page==='teams')html=(PROFILE.role==='engineer'?pageTeams():pageTeamProfiles());
     else if(page==='installs')html=pageInstalls();
     else if(page==='risks')html=(PROFILE.role==='admin'&&VIEW!=='client'?pageRiskRegister():pageRisks());
@@ -8897,7 +9340,8 @@ async function loadJobPnl(){
 }
 
 /* ---------- P&L block inside the job ---------- */
-async function jobLoadPnl(j){
+async function jobLoadPnl(j){ await jobLoadPnlCore(j); const box=el('jobPnl'); if(!box) return; const d=document.createElement('div'); d.id='jobSchedBox'; d.className='card'; d.style.cssText='padding:10px 14px;margin-bottom:14px'; d.innerHTML='<span class="muted">Checking the schedule…</span>'; box.appendChild(d); schJobSummary(j.id); }
+async function jobLoadPnlCore(j){
   const box=el('jobPnl'); if(!box) return;
   try{ await poEnsurePerms(); }catch(e){}
   if(!jobCan('margins.view')){ box.innerHTML=''; return; }
