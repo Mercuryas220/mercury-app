@@ -1492,7 +1492,7 @@ function pplObHtml(){
       ${['approved','cancelled'].includes(p.status)?sendBtn:''}${tdBtn('engineer_form',p.id,'this details form')}</div>${intro}
       <div style="font-size:12.5px;margin-top:8px">Sent ${p.sent_to?'to <b>'+esc(p.sent_to)+'</b> ':''}on ${jobDate(String(p.sent_at).slice(0,10))} by ${esc(obWho(p.sent_by))}${live?` · link works until ${jobDate(p.link_expires)}`:''}${p.submitted_at?` · submitted ${jobDate(String(p.submitted_at).slice(0,10))}`:''}${p.reviewed_at?` · ${p.status==='approved'?'approved':'reviewed'} ${jobDate(String(p.reviewed_at).slice(0,10))} by ${esc(obWho(p.reviewed_by))}`:''}</div>
       ${p.review_note?`<div style="margin-top:6px;font-size:12.5px"><b>${p.status==='returned'?'Sent back because':'Note'}:</b> ${esc(p.review_note)}</div>`:''}</div>
-    ${Object.keys(d).length?`<div class="row2">${cardT('Personal',`<table class="tbl"><tbody>${row('Name',pe.full_name)}${row('Phone',pe.phone)}${row('Email',pe.email)}${row('Home address',pe.address)}${row('Date of birth',pe.dob?jobDate(pe.dob):'')}${row('Nationality',pe.nationality)}${row('Trade',pe.trade)}${row('Emergency contact',[nk.name,nk.relationship,nk.phone].filter(Boolean).join(' · '))}</tbody></table>`)}
+    ${Object.keys(d).length?`<div class="row2">${cardT('Personal',`<table class="tbl"><tbody>${row('Name',pe.full_name)}${row('Phone',pe.phone)}${row('Email',pe.email)}${row('Home address',[pe.address,pe.town,pe.county,pe.postcode].filter(Boolean).join(', '))}${row('Date of birth',pe.dob?jobDate(pe.dob):'')}${row('Nationality',pe.nationality)}${row('Trade',pe.trade)}${row('Emergency contact',[nk.name,nk.relationship,nk.phone].filter(Boolean).join(' · '))}</tbody></table>`)}
       ${cardT('Right to work &amp; travel',`<table class="tbl"><tbody>${row('Passport',[tr.passport_number,tr.passport_expiry?'expires '+jobDate(tr.passport_expiry):''].filter(Boolean).join(' · '))}${row('A1',[tr.a1_status,tr.a1_expiry?'expires '+jobDate(tr.a1_expiry):''].filter(Boolean).join(' · '))}${row('GHIC / medical',[tr.medical_provider,tr.medical_number,tr.medical_expiry?'expires '+jobDate(tr.medical_expiry):''].filter(Boolean).join(' · '))}</tbody></table>
         <div style="font-size:12.5px;margin-top:6px">${['passport','a1','medical'].map(k=>fl(k)).filter(Boolean).join(' · ')||'<span class="muted">No copies attached.</span>'}</div>`)}</div>
       ${fl('sba')?`<div class="card" style="margin-bottom:12px;font-size:13px">✍ <b>Self-billing agreement</b> (as signed by them): ${fl('sba')}</div>`:''}
@@ -1597,7 +1597,8 @@ function eofDraw(){
     ${ro?'':`<div class="muted" style="margin-bottom:12px;font-size:13px">Please check and complete your details. You can save and come back with the same link (it works until ${jobDate(F.linkExpires)}). Fields marked <span class="req">*</span> are needed. Your details are kept privately by Mercury.</div>`}
     ${sec('Personal details',`<div class="frow">${inp('eo_fn','Full name',pe.full_name,{req:1})}${inp('eo_tr','Trade / skill',pe.trade,{ph:'e.g. Electrical, Mechanical'})}</div>
       <div class="frow">${inp('eo_ph','Mobile number',pe.phone,{req:1,type:'tel'})}${inp('eo_em','Email address',pe.email,{req:1,type:'email'})}</div>
-      ${inp('eo_ad','Home address',pe.address,{req:1,area:2})}
+      ${inp('eo_ad','Home address (house and street)',pe.address,{req:1,area:2})}
+      <div class="frow">${inp('eo_town','Town',pe.town,{req:1})}${inp('eo_county','County',pe.county,{req:1})}${inp('eo_pc','Postcode',pe.postcode,{req:1})}</div>
       <div class="frow">${inp('eo_dob','Date of birth',pe.dob,{type:'date'})}${inp('eo_nat','Nationality',pe.nationality)}</div>`)}
     ${sec('Emergency contact',`<div class="frow">${inp('eo_nkn','Name',nk.name,{req:1})}${inp('eo_nkr','Relationship',nk.relationship,{ph:'e.g. Partner'})}</div>${inp('eo_nkp','Phone number',nk.phone,{req:1,type:'tel'})}`)}
     ${sec('Right to work and travel',`<div class="frow">${inp('eo_pn','Passport number',tr.passport_number)}${inp('eo_pe','Passport expiry',tr.passport_expiry,{type:'date'})}</div><div style="margin-bottom:10px">${up('passport','Attach passport photo page')}</div>
@@ -1625,7 +1626,7 @@ function eofAfterDraw(){ setTimeout(()=>{ try{ if(el('sba_pad')&&el('sbaBox')&&e
 function eofCollect(){
   const v=id=>{ const e=el(id); return e?String(e.value||'').trim():''; }, F=EOF_;
   const d={...F.data};
-  d.personal={full_name:v('eo_fn'),trade:v('eo_tr'),phone:v('eo_ph'),email:v('eo_em'),address:v('eo_ad'),dob:v('eo_dob'),nationality:v('eo_nat')};
+  d.personal={full_name:v('eo_fn'),trade:v('eo_tr'),phone:v('eo_ph'),email:v('eo_em'),address:v('eo_ad'),town:tidyPlace(v('eo_town')),county:tidyPlace(v('eo_county')),postcode:tidyPc(v('eo_pc')),dob:v('eo_dob'),nationality:v('eo_nat')};
   d.nok={name:v('eo_nkn'),relationship:v('eo_nkr'),phone:v('eo_nkp')};
   d.travel={passport_number:v('eo_pn'),passport_expiry:v('eo_pe'),a1_status:v('eo_a1s'),a1_expiry:v('eo_a1e'),medical_provider:v('eo_mp'),medical_number:v('eo_mn'),medical_expiry:v('eo_me')};
   d.cards=EO_CARDS.map((c,k)=>(el('eoc_c'+k)||{}).checked?{type:c,number:v('eoc_n'+k),expiry:v('eoc_e'+k),...(c==='Other'?{other:v('eoc_o'+k)}:{})}:null).filter(Boolean);
@@ -2164,7 +2165,7 @@ function sbaPdf(o){
 /* ---------- on the engineer's details form ---------- */
 function sbaSubFromForm(){
   const v=id=>{ const e=el(id); return e?String(e.value||'').trim():''; };
-  return {name:v('eo_fn'), trading:v('eo_bt'), address:v('eo_ba')||v('eo_ad'), utr:v('eo_utr'), vat:v('eo_vat')};
+  return {name:v('eo_fn'), trading:v('eo_bt'), address:v('eo_ba')||[v('eo_ad'),v('eo_town'),v('eo_county'),tidyPc(v('eo_pc'))].filter(Boolean).join(', '), utr:v('eo_utr'), vat:v('eo_vat')};
 }
 function sbaFormHtml(F,d,ro,dis){
   const sb=d.self_billing||{}, signed=sb.signed_on&&F.files.some(f=>f.kind==='sba');
@@ -3751,7 +3752,7 @@ async function submitMoveToAgency(name){
   const cards=Object.values(eng.cards||{}).map(c=>({type:c.type||'',number:c.number||'',expiry:c.expiry||null,file:c.file||null}));
   const hr=engHrFor(name)||{};
   const row={ supplier_id:sid, full_name:name, trade:eng.role||null, phone:hr.phone||eng.phone||null, email:hr.email||null, rtw_status:'Not checked', status:'Approved', cards:cards,
-    home_address:hr.home_address||null, date_of_birth:hr.date_of_birth||null, nationality:hr.nationality||null,
+    home_address:hr.home_address||null, home_town:hr.home_town||null, home_county:hr.home_county||null, home_postcode:hr.home_postcode||null, date_of_birth:hr.date_of_birth||null, nationality:hr.nationality||null,
     nok_name:hr.nok_name||null, nok_relationship:hr.nok_relationship||null, nok_phone:hr.nok_phone||null,
     a1_status:hr.a1_status||null, a1_expiry:hr.a1_expiry||null, a1_file:hr.a1_file||null,
     medical_provider:hr.medical_provider||null, medical_number:hr.medical_number||null, medical_expiry:hr.medical_expiry||null, medical_file:hr.medical_file||null,
@@ -6814,6 +6815,10 @@ function pageSupEngineers(){
    Used by both the supplier engineer form and the admin Mercury-engineer
    HR editor. `prefix` keeps input ids unique. */
 const A1_STATES=['','Held','Applied','Not required','Expired'];
+const UK_COUNTIES=['Bedfordshire','Berkshire','Bristol','Buckinghamshire','Cambridgeshire','Cheshire','City of London','Cornwall','Cumbria','Derbyshire','Devon','Dorset','Durham','East Riding of Yorkshire','East Sussex','Essex','Gloucestershire','Greater London','Greater Manchester','Hampshire','Herefordshire','Hertfordshire','Isle of Wight','Kent','Lancashire','Leicestershire','Lincolnshire','Merseyside','Norfolk','North Yorkshire','Northamptonshire','Northumberland','Nottinghamshire','Oxfordshire','Rutland','Shropshire','Somerset','South Yorkshire','Staffordshire','Suffolk','Surrey','Tyne and Wear','Warwickshire','West Midlands','West Sussex','West Yorkshire','Wiltshire','Worcestershire','Anglesey','Cardiff','Carmarthenshire','Ceredigion','Conwy','Denbighshire','Flintshire','Gwynedd','Monmouthshire','Pembrokeshire','Powys','Swansea','Aberdeenshire','Angus','Argyll and Bute','Ayrshire','Dumfries and Galloway','Edinburgh','Fife','Glasgow','Highland','Lanarkshire','Lothian','Moray','Perth and Kinross','Scottish Borders','Stirlingshire','Antrim','Armagh','Down','Fermanagh','Londonderry','Tyrone'];
+function countyList(){ return document.getElementById('ukCounties')?'':`<datalist id="ukCounties">${UK_COUNTIES.map(c=>`<option value="${c}">`).join('')}</datalist>`; }
+function tidyPlace(t){ t=String(t||'').trim().replace(/\s+/g,' '); if(!t) return ''; const m=UK_COUNTIES.find(c=>c.toLowerCase()===t.toLowerCase()); return m||(t===t.toLowerCase()||t===t.toUpperCase()?t.toLowerCase().replace(/(^|[\s-])([a-z])/g,(a,b,c)=>b+c.toUpperCase()):t); }
+function tidyPc(t){ t=String(t||'').toUpperCase().replace(/\s+/g,''); return t.length>3?t.slice(0,-3)+' '+t.slice(-3):t; }
 function secureFileField(id,label,existingPath){
   return `<div class="fld"><label>${label}</label><input id="${id}" type="file" accept="image/*,application/pdf" data-path="${esc(existingPath||'')}">${existingPath?`<div style="margin-top:4px"><button type="button" class="edit-btn" onclick="viewSecure('${jss(existingPath)}')">🔒 View current (secure)</button></div>`:''}</div>`;
 }
@@ -6821,7 +6826,10 @@ function hrFieldsHtml(prefix,o,whoLabel){
   o=o||{};
   return `
     <div class="hr-sec"><h4>📇 Contact &amp; personal</h4>
-      <div class="fld"><label>Home address</label><textarea id="${prefix}_addr" rows="2" placeholder="Optional">${esc(o.home_address||'')}</textarea></div>
+      <div class="fld"><label>Home address (house and street)</label><textarea id="${prefix}_addr" rows="2" placeholder="Optional">${esc(o.home_address||'')}</textarea></div>
+      <div class="frow"><div class="fld"><label>Town</label><input id="${prefix}_town" value="${esc(o.home_town||'')}" placeholder="e.g. Redruth"></div>
+      <div class="fld"><label>County</label><input id="${prefix}_county" value="${esc(o.home_county||'')}" placeholder="e.g. Cornwall" list="ukCounties"></div>
+      <div class="fld"><label>Postcode</label><input id="${prefix}_pc" value="${esc(o.home_postcode||'')}" placeholder="e.g. TR16 6NY"></div></div>${countyList()}
       <div class="frow"><div class="fld"><label>Date of birth</label><input id="${prefix}_dob" type="date" value="${esc(String(o.date_of_birth||'').slice(0,10))}"></div>
       <div class="fld"><label>Nationality</label><input id="${prefix}_nat" value="${esc(o.nationality||'')}" placeholder="e.g. British"></div></div>
     </div>
@@ -6852,7 +6860,7 @@ async function collectHrFields(prefix, secureDir, whoName){
     return path||null;
   }
   return {
-    home_address:val(prefix+'_addr')||null, date_of_birth:val(prefix+'_dob')||null, nationality:val(prefix+'_nat')||null,
+    home_address:val(prefix+'_addr')||null, home_town:tidyPlace(val(prefix+'_town'))||null, home_county:tidyPlace(val(prefix+'_county'))||null, home_postcode:tidyPc(val(prefix+'_pc'))||null, date_of_birth:val(prefix+'_dob')||null, nationality:val(prefix+'_nat')||null,
     nok_name:val(prefix+'_nokn')||null, nok_relationship:val(prefix+'_nokr')||null, nok_phone:val(prefix+'_nokp')||null,
     a1_status:val(prefix+'_a1s')||null, a1_expiry:val(prefix+'_a1e')||null, a1_file:await up(prefix+'_a1f','a1'),
     medical_provider:val(prefix+'_medp')||null, medical_number:val(prefix+'_medn')||null, medical_expiry:val(prefix+'_mede')||null, medical_file:await up(prefix+'_medf','medical'),
@@ -11833,7 +11841,7 @@ async function qAddSite(){
    =================================================================== */
 
 let PPL=null, PPL_ERR=null, PPL_LOADING=false, PPL_P=null;
-let PPL_F={type:'all', status:'active', comp:'all', q:''};
+let PPL_F={type:'all', status:'active', comp:'all', county:'all', q:''};
 let PREC={id:null, tab:'details'};
 const PREC_TABS=[['details','Details'],['onboard','Onboarding'],['cards','Cards & competencies'],['safety','🔒 Safety & travel'],['docs','Documents'],['rates','Rates'],['invoicing','POs & invoices'],['jobs','Jobs & hours']];
 const PPL_TYPES={employed:['Employed','green'], self_employed:['Self-employed','cyan'], agency:['Agency','violet'], unclassified:['To classify','amber']};
@@ -11854,7 +11862,7 @@ async function pplLoadNow(){
     const [w, e, se, sup, cards, team] = await Promise.all([
       jobFetchAll(()=>sb.from('workers').select('*').order('full_name')),
       jobFetchAll(()=>sb.from('engineers').select('id,full_name,trade,phone,email,status,notes,engineer_type')),
-      jobFetchAll(()=>sb.from('supplier_engineers').select('id,supplier_id,full_name,trade,phone,email,status,rtw_status,a1_status,a1_expiry,medical_provider,medical_expiry,passport_expiry,notes')),
+      jobFetchAll(()=>sb.from('supplier_engineers').select('id,supplier_id,full_name,trade,phone,email,status,rtw_status,a1_status,a1_expiry,medical_provider,medical_expiry,passport_expiry,notes,home_address,home_town,home_county,home_postcode')),
       jobFetchAll(()=>sb.from('suppliers').select('id,name').order('name')),
       jobFetchAll(()=>sb.from('person_cards').select('*').is('archived_at',null).order('card_type')),
       jobCan('jobs.view') ? jobFetchAll(()=>sb.from('job_team').select('*').is('removed_at',null)) : Promise.resolve([])]);
@@ -11868,6 +11876,9 @@ async function pplLoadNow(){
 }
 function pplReload(){ PPL=null; pplLoad(); }
 function pplSrc(w){ return w.engineer_id?PPL.eng[w.engineer_id]:(w.supplier_engineer_id?PPL.seng[w.supplier_engineer_id]:null); }
+function pplHr(w){ return w.supplier_engineer_id?(pplSrc(w)||{}):((ENGHR||[]).find(h=>(w.engineer_id&&h.engineer_id===w.engineer_id) || h.engineer_key===engHrKey(w.full_name))||{}); }
+function pplLoc(w){ const h=pplHr(w); return {town:h.home_town||'', county:h.home_county||'', pc:h.home_postcode||'', addr:h.home_address||''}; }
+function pplLocText(w){ const l=pplLoc(w); return [l.town,l.county].filter(Boolean).join(', '); }
 function pplActive(w){ const s=pplSrc(w); return w.active && !(s && ['Left','Inactive'].includes(s.status)); }
 function pplSupplierName(id){ const s=(PPL&&PPL.sup||[]).find(x=>x.id===id); return s?s.name:''; }
 function pplCards(wid){ return PPL.cards.filter(c=>c.worker_id===wid); }
@@ -11894,8 +11905,11 @@ function pplFiltered(){
     if(f.status==='left' && act) return false;
     if(f.type!=='all' && w.worker_type!==f.type) return false;
     if(f.comp!=='all' && pplRag(w)!==f.comp) return false;
+    const L=pplLoc(w);
+    if(f.county==='none' && L.county) return false;
+    if(f.county!=='all' && f.county!=='none' && L.county.toLowerCase()!==f.county.toLowerCase()) return false;
     const s=pplSrc(w)||{};
-    if(q && ![w.full_name, s.trade, pplSupplierName(w.supplier_id), ...pplCards(w.id).map(c=>c.card_type)].some(v=>String(v||'').toLowerCase().includes(q))) return false;
+    if(q && ![w.full_name, s.trade, pplSupplierName(w.supplier_id), L.town, L.county, L.pc, ...pplCards(w.id).map(c=>c.card_type)].some(v=>String(v||'').toLowerCase().includes(q))) return false;
     return true;
   });
 }
@@ -11911,10 +11925,10 @@ function pplTableHtml(){
   if(!rows.length) return `<div class="empty" style="padding:24px"><div class="big">👷</div><b>No people match</b></div>`;
   const rag={red:'<span class="rag rag-red"></span> Expired',amber:'<span class="rag rag-amber"></span> Expiring',green:'<span class="rag rag-green"></span> OK',grey:'<span class="muted">No cards</span>'};
   setTimeout(()=>pplFillPhotos(el('pplTable')),30);
-  return `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Name</th><th>Type</th><th>Trade</th><th>Compliance</th><th>Cards &amp; competencies</th><th>Job</th><th></th></tr></thead><tbody>${
+  return `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Name</th><th>Type</th><th>Trade</th><th>Based in</th><th>Compliance</th><th>Cards &amp; competencies</th><th>Job</th><th></th></tr></thead><tbody>${
     rows.map(w=>{ const s=pplSrc(w)||{}, cards=pplCards(w.id), r=pplRag(w);
       return `<tr${pplActive(w)?'':' style="opacity:.55"'}><td><div style="display:flex;gap:9px;align-items:center">${pplAvatar(w)}<div><b>${esc(w.full_name)}</b>${w.supplier_id&&w.worker_type!=='employed'?`<div class="muted" style="font-size:11.5px">${esc(pplSupplierName(w.supplier_id))}</div>`:''}</div></div></td>
-        <td>${pplTypeChip(w.worker_type)}</td><td>${esc(s.trade||'—')}</td><td style="white-space:nowrap">${rag[r]}</td>
+        <td>${pplTypeChip(w.worker_type)}</td><td>${esc(s.trade||'—')}</td><td>${(()=>{ const L=pplLoc(w); return L.town||L.county?`${esc(L.town||'')}${L.town&&L.county?'<div class="muted" style="font-size:11.5px">'+esc(L.county)+'</div>':esc(L.county||'')}`:'<span class="muted" style="font-size:11.5px">—</span>'; })()}</td><td style="white-space:nowrap">${rag[r]}</td>
         <td style="max-width:320px">${cards.map(c=>{ const st=pplCardState(c); return `<span class="chip ${st.c}" style="font-size:10px;margin:1px 2px 1px 0">${esc(c.card_type)}${st.c==='red'?' · expired':''}</span>`; }).join('')||'<span class="muted" style="font-size:11.5px">—</span>'}</td>
         <td>${jobCan('jobs.view')?pplNow(w.id):''}</td>
         <td style="text-align:right"><button class="btn-ghost" style="padding:4px 10px" onclick="openPersonRecord('${w.id}')">Open</button></td></tr>`; }).join('')}</tbody></table></div>`;
@@ -11933,7 +11947,8 @@ function pagePeople(){
       ${kpi(act.some(w=>pplRag(w)==='amber')?'a':'g','⏳','Expiring within 30 days',act.filter(w=>pplRag(w)==='amber').length,'')}
       ${kpi('','🛠','On a job today',act.filter(w=>onJob.has(w.id)).length,'')}</div>
     <div class="card fld" style="padding:12px 14px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center">
-      <input placeholder="Search name, trade, agency, card…" value="${esc(PPL_F.q)}" oninput="pplSet('q',this.value)" style="flex:1;min-width:200px;width:auto">
+      <input placeholder="Search name, trade, town, postcode, agency, card…" value="${esc(PPL_F.q)}" oninput="pplSet('q',this.value)" style="flex:1;min-width:200px;width:auto">
+      <select style="width:auto" onchange="pplSet('county',this.value)">${opt('all','Any county',PPL_F.county)}${[...new Set(PPL.workers.map(w=>pplLoc(w).county).filter(Boolean))].sort().map(c=>opt(esc(c),esc(c),PPL_F.county)).join('')}${opt('none','Not filled in',PPL_F.county)}</select>
       <select style="width:auto" onchange="pplSet('type',this.value)">${opt('all','All types',PPL_F.type)}${Object.entries(PPL_TYPES).map(([k,v])=>opt(k,v[0],PPL_F.type)).join('')}</select>
       <select style="width:auto" onchange="pplSet('comp',this.value)">${opt('all','Any compliance',PPL_F.comp)}${opt('red','Expired',PPL_F.comp)}${opt('amber','Expiring',PPL_F.comp)}${opt('green','OK',PPL_F.comp)}${opt('grey','No cards',PPL_F.comp)}</select>
       <select style="width:auto" onchange="pplSet('status',this.value)">${opt('active','Active',PPL_F.status)}${opt('left','Left',PPL_F.status)}${opt('all','Everyone',PPL_F.status)}</select></div>
@@ -11982,7 +11997,7 @@ function pagePersonRec(){
   const s=pplSrc(w)||{}, r=pplRag(w);
   setTimeout(pplAfter,30);
   return `<div class="sechead"><button class="btn-ghost" style="padding:4px 10px" onclick="go('engineers')">← Engineers</button>
-      <div style="display:flex;gap:10px;align-items:center;margin-left:6px">${pplAvatar(w,40)}<div><h3 style="margin:0">${esc(w.full_name)}</h3><div class="muted" style="font-size:12px">${esc(s.trade||'')}${w.supplier_id&&w.worker_type!=='employed'?' · '+esc(pplSupplierName(w.supplier_id)):''}</div></div></div>
+      <div style="display:flex;gap:10px;align-items:center;margin-left:6px">${pplAvatar(w,40)}<div><h3 style="margin:0">${esc(w.full_name)}</h3><div class="muted" style="font-size:12px">${esc(s.trade||'')}${w.supplier_id&&w.worker_type!=='employed'?' · '+esc(pplSupplierName(w.supplier_id)):''}${pplLocText(w)?' · 📍 '+esc(pplLocText(w)):''}</div></div></div>
       <span class="sub">${pplTypeChip(w.worker_type)} ${pplActive(w)?'':'<span class="chip grey">Left</span>'} ${r==='red'?'<span class="chip red">Expired card</span>':r==='amber'?'<span class="chip amber">Card expiring</span>':''}</span><span class="line"></span>${(w.engineer_id||w.supplier_engineer_id)?`<button class="edit-btn" title="See the platform exactly as ${esc(w.full_name)} sees it in their own login (read-only)" onclick="enterEngineerPreview('${w.id}')">👁 View as engineer</button>`:''}${tdBtn('engineer',w.id,w.full_name)}</div>
     <div class="jtabs" id="precTabs" style="margin-bottom:12px">${PREC_TABS.filter(t=>(t[0]!=='rates'||jobCan('cost_rates.view')) && (t[0]!=='invoicing'||w.worker_type!=='employed'||w.supplier_id)).map(([k,l])=>`<button class="jtab ${PREC.tab===k?'on':''}" data-t="${k}" onclick="pplTab('${k}')">${l}${k==='cards'?` <span class="muted" style="font-weight:500">${pplCards(w.id).length||''}</span>`:''}</button>`).join('')}</div>
     <div id="precPane">${pplPaneHtml()}</div>`;
@@ -12186,11 +12201,12 @@ function pplSafetyHtml(){
     const row=(l,v,exp)=>`<tr><td>${l}</td><td>${esc(v||'—')}</td><td>${exp?jobDate(exp)+' <span class="chip '+cardStatus(exp).c+'" style="font-size:10.5px">'+(cardStatus(exp).label||'valid')+'</span>':'—'}</td></tr>`;
     return `<div class="card" style="max-width:720px"><h4 style="margin:0 0 6px">🔒 Safety &amp; travel</h4><div class="muted" style="font-size:12.5px;margin-bottom:10px">Kept by the agency in its supplier portal. Private to Mercury staff; never shown to clients.</div>
       <table class="tbl"><thead><tr><th>Item</th><th>Detail</th><th>Expiry</th></tr></thead><tbody>
+      <tr><td>Home address</td><td colspan="2">${esc([s.home_address,s.home_town,s.home_county,s.home_postcode].filter(Boolean).join(', ')||'—')}</td></tr>
       ${row('Right to work',s.rtw_status)}${row('A1 certificate',s.a1_status,s.a1_expiry)}${row('Medical insurance',s.medical_provider,s.medical_expiry)}${row('Passport','',s.passport_expiry)}</tbody></table></div>`;
   }
   const hr=(ENGHR||[]).find(h=>h.engineer_id===w.engineer_id || h.engineer_key===engHrKey(w.full_name));
   return `<div class="card" style="max-width:720px"><h4 style="margin:0 0 6px">🔒 Safety &amp; travel</h4><div class="muted" style="font-size:12.5px;margin-bottom:10px">Next of kin, A1, medical insurance and passport. Private to Mercury staff; never shown to clients.</div>
-    ${hr?`<table class="tbl"><tbody><tr><td>Next of kin</td><td>${esc([hr.nok_name,hr.nok_relationship,hr.nok_phone].filter(Boolean).join(' · ')||'—')}</td></tr>
+    ${hr?`<table class="tbl"><tbody><tr><td>Home address</td><td>${esc([hr.home_address,hr.home_town,hr.home_county,hr.home_postcode].filter(Boolean).join(', ')||'—')}</td></tr><tr><td>Next of kin</td><td>${esc([hr.nok_name,hr.nok_relationship,hr.nok_phone].filter(Boolean).join(' · ')||'—')}</td></tr>
       <tr><td>A1</td><td>${esc(hr.a1_status||'—')}${hr.a1_expiry?' · expires '+jobDate(hr.a1_expiry):''}</td></tr>
       <tr><td>Medical insurance</td><td>${esc(hr.medical_provider||'—')}${hr.medical_expiry?' · expires '+jobDate(hr.medical_expiry):''}</td></tr>
       <tr><td>Passport</td><td>${hr.passport_expiry?'expires '+jobDate(hr.passport_expiry):'—'}</td></tr>
