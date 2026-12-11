@@ -11862,7 +11862,7 @@ async function pplLoadNow(){
     const [w, e, se, sup, cards, team] = await Promise.all([
       jobFetchAll(()=>sb.from('workers').select('*').order('full_name')),
       jobFetchAll(()=>sb.from('engineers').select('id,full_name,trade,phone,email,status,notes,engineer_type')),
-      jobFetchAll(()=>sb.from('supplier_engineers').select('id,supplier_id,full_name,trade,phone,email,status,rtw_status,a1_status,a1_expiry,medical_provider,medical_expiry,passport_expiry,notes,home_address,home_town,home_county,home_postcode')),
+      jobFetchAll(()=>sb.from('supplier_engineers').select('*')),
       jobFetchAll(()=>sb.from('suppliers').select('id,name').order('name')),
       jobFetchAll(()=>sb.from('person_cards').select('*').is('archived_at',null).order('card_type')),
       jobCan('jobs.view') ? jobFetchAll(()=>sb.from('job_team').select('*').is('removed_at',null)) : Promise.resolve([])]);
@@ -11877,6 +11877,12 @@ async function pplLoadNow(){
 function pplReload(){ PPL=null; pplLoad(); }
 function pplSrc(w){ return w.engineer_id?PPL.eng[w.engineer_id]:(w.supplier_engineer_id?PPL.seng[w.supplier_engineer_id]:null); }
 function pplHr(w){ return w.supplier_engineer_id?(pplSrc(w)||{}):((ENGHR||[]).find(h=>(w.engineer_id&&h.engineer_id===w.engineer_id) || h.engineer_key===engHrKey(w.full_name))||{}); }
+async function pplHrWrite(w,row){
+  const H=pplHr(w); row=Object.assign({engineer_id:w.engineer_id||null, engineer_key:engHrKey(row.full_name||w.full_name), updated_at:new Date().toISOString()},row);
+  const r=H.id?await sb.from('engineer_hr').update(row).eq('id',H.id).select():await sb.from('engineer_hr').insert(row).select();
+  if(!r.error && (!r.data||!r.data.length)) return {error:{message:'no permission'}};
+  if(!r.error) await loadEngHr(); return r;
+}
 function pplLoc(w){ const h=pplHr(w); return {town:h.home_town||'', county:h.home_county||'', pc:h.home_postcode||'', addr:h.home_address||''}; }
 function pplLocText(w){ const l=pplLoc(w); return [l.town,l.county].filter(Boolean).join(', '); }
 function pplActive(w){ const s=pplSrc(w); return w.active && !(s && ['Left','Inactive'].includes(s.status)); }
@@ -12027,6 +12033,11 @@ function pplDetailsHtml(){
       <div class="frow"><div class="fld"><label>Phone</label><input id="pd_phone" value="${esc((s&&s.phone)||'')}" ${s?'':'disabled'}></div>
         <div class="fld"><label>Email</label><input id="pd_email" value="${esc((s&&s.email)||'')}" ${s?'':'disabled'}></div></div>
       <div class="fld"><label>Notes</label><textarea id="pd_notes" rows="2" ${s?'':'disabled'}>${esc((s&&s.notes)||'')}</textarea></div>
+      ${s?(()=>{ const H=pplHr(w); return `<h4 style="margin:14px 0 8px">Home address</h4>
+      <div class="fld"><label>House and street</label><textarea id="pd_addr" rows="2">${esc(H.home_address||'')}</textarea></div>
+      <div class="frow"><div class="fld"><label>Town</label><input id="pd_town" value="${esc(H.home_town||'')}"></div>
+        <div class="fld"><label>County</label><input id="pd_county" value="${esc(H.home_county||'')}" list="ukCounties"></div>
+        <div class="fld"><label>Postcode</label><input id="pd_pc" value="${esc(H.home_postcode||'')}"></div></div>${countyList()}`; })():''}
       <div style="display:flex;gap:10px;align-items:center"><button class="btn" id="pdSave" style="width:auto" onclick="pplSaveDetails()">Save details</button><span class="savemsg" id="pdMsg"></span></div>
     </div>
     <div class="card"><h4 style="margin:0 0 10px">Photo</h4>
@@ -12108,7 +12119,12 @@ async function pplSaveDetails(){
   el('pdSave').disabled=true;
   let r;
   if(s){ const row={full_name:v('pd_name'), trade:v('pd_trade')||null, status:v('pd_status'), phone:v('pd_phone')||null, email:v('pd_email')||null, notes:v('pd_notes')||null};
-    r=await sb.from(w.engineer_id?'engineers':'supplier_engineers').update(row).eq('id',s.id).select(); }
+    const addr={home_address:v('pd_addr')||null, home_town:tidyPlace(v('pd_town'))||null, home_county:tidyPlace(v('pd_county'))||null, home_postcode:tidyPc(v('pd_pc'))||null};
+    if(!w.engineer_id) Object.assign(row,addr);
+    r=await sb.from(w.engineer_id?'engineers':'supplier_engineers').update(row).eq('id',s.id).select();
+    if(!r.error && w.engineer_id){ const H=pplHr(w);
+      const changed=['home_address','home_town','home_county','home_postcode'].some(k=>(H[k]||null)!==addr[k]);
+      if(changed){ const a=await pplHrWrite(w, Object.assign({full_name:v('pd_name')},addr)); if(a.error){ el('pdSave').disabled=false; return clSay('pdMsg','Details saved, but the address was not: '+a.error.message,'err'); } } } }
   else r=await sb.from('workers').update({full_name:v('pd_name')}).eq('id',w.id).select();
   el('pdSave').disabled=false;
   if(r.error||!r.data||!r.data.length) return clSay('pdMsg','Not saved: '+(r.error?r.error.message:'no permission'),'err');
@@ -12199,19 +12215,49 @@ function pplSafetyHtml(){
   const w=pplRec(), s=pplSrc(w)||{};
   if(w.supplier_engineer_id){
     const row=(l,v,exp)=>`<tr><td>${l}</td><td>${esc(v||'—')}</td><td>${exp?jobDate(exp)+' <span class="chip '+cardStatus(exp).c+'" style="font-size:10.5px">'+(cardStatus(exp).label||'valid')+'</span>':'—'}</td></tr>`;
-    return `<div class="card" style="max-width:720px"><h4 style="margin:0 0 6px">🔒 Safety &amp; travel</h4><div class="muted" style="font-size:12.5px;margin-bottom:10px">Kept by the agency in its supplier portal. Private to Mercury staff; never shown to clients.</div>
+    return `<div class="card" style="max-width:720px"><h4 style="margin:0 0 6px">🔒 Safety &amp; travel</h4><div class="muted" style="font-size:12.5px;margin-bottom:10px">Kept by the agency in its supplier portal, and Mercury staff can update it here too. Private to Mercury staff and the agency; never shown to clients.</div>
       <table class="tbl"><thead><tr><th>Item</th><th>Detail</th><th>Expiry</th></tr></thead><tbody>
       <tr><td>Home address</td><td colspan="2">${esc([s.home_address,s.home_town,s.home_county,s.home_postcode].filter(Boolean).join(', ')||'—')}</td></tr>
-      ${row('Right to work',s.rtw_status)}${row('A1 certificate',s.a1_status,s.a1_expiry)}${row('Medical insurance',s.medical_provider,s.medical_expiry)}${row('Passport','',s.passport_expiry)}</tbody></table></div>`;
+      ${row('Right to work',s.rtw_status)}${row('A1 certificate',s.a1_status,s.a1_expiry)}${row('Medical insurance',s.medical_provider,s.medical_expiry)}${row('Passport','',s.passport_expiry)}</tbody></table>
+      <div style="margin-top:10px"><button class="btn-ghost" onclick="pplHrForm()">Edit safety &amp; travel details</button></div></div>`;
   }
-  const hr=(ENGHR||[]).find(h=>h.engineer_id===w.engineer_id || h.engineer_key===engHrKey(w.full_name));
+  const hr=pplHr(w).id?pplHr(w):null;
   return `<div class="card" style="max-width:720px"><h4 style="margin:0 0 6px">🔒 Safety &amp; travel</h4><div class="muted" style="font-size:12.5px;margin-bottom:10px">Next of kin, A1, medical insurance and passport. Private to Mercury staff; never shown to clients.</div>
     ${hr?`<table class="tbl"><tbody><tr><td>Home address</td><td>${esc([hr.home_address,hr.home_town,hr.home_county,hr.home_postcode].filter(Boolean).join(', ')||'—')}</td></tr><tr><td>Next of kin</td><td>${esc([hr.nok_name,hr.nok_relationship,hr.nok_phone].filter(Boolean).join(' · ')||'—')}</td></tr>
       <tr><td>A1</td><td>${esc(hr.a1_status||'—')}${hr.a1_expiry?' · expires '+jobDate(hr.a1_expiry):''}</td></tr>
       <tr><td>Medical insurance</td><td>${esc(hr.medical_provider||'—')}${hr.medical_expiry?' · expires '+jobDate(hr.medical_expiry):''}</td></tr>
       <tr><td>Passport</td><td>${hr.passport_expiry?'expires '+jobDate(hr.passport_expiry):'—'}</td></tr>
       <tr><td>Copies</td><td>${[['Passport',hr.passport_file],['A1',hr.a1_file],['Medical card',hr.medical_file]].filter(x=>x[1]).map(x=>`<a href="#" onclick="event.preventDefault();eiOpenStaff('${jss(x[1])}')">📄 ${x[0]}</a>`).join(' · ')||'<span class="muted">None attached. Add them with the button below.</span>'}</td></tr></tbody></table>`:'<div class="muted">Nothing on file yet.</div>'}
-    <div style="margin-top:10px"><button class="btn-ghost" onclick="openEngHr('${jss(w.full_name)}')">${hr?'Edit':'Add'} safety &amp; travel details</button></div></div>`;
+    <div style="margin-top:10px"><button class="btn-ghost" onclick="pplHrForm()">${hr?'Edit':'Add'} safety &amp; travel details</button></div></div>`;
+}
+/* Edit safety & travel (and home address) from the person record */
+function pplHrForm(){
+  const w=pplRec(), s=pplSrc(w)||{}, ag=!!w.supplier_engineer_id, H=pplHr(w);
+  const wrap=document.createElement('div'); wrap.className='modal-bg'; wrap.id='modalBg';
+  wrap.innerHTML=`<div class="modal">
+    <div class="modal-h"><h3>🔒 ${esc(w.full_name)} — safety &amp; travel</h3><button class="modal-x" onclick="closeForm()">✕</button></div>
+    <div class="modal-b">
+      ${ag?`<div class="fld"><label>Right to work</label><select id="ph_rtw">${RTW_STATES.map(o=>`<option ${(s.rtw_status||'Not checked')===o?'selected':''}>${o}</option>`).join('')}</select></div>
+      <div class="note" style="margin-bottom:10px">${esc(pplSupplierName(w.supplier_id)||'The agency')} can also see and change these details in its supplier portal.</div>`:''}
+      ${hrFieldsHtml('ph',H,ag?'and the agency':'')}
+    </div>
+    <div class="modal-foot"><button class="btn-ghost" onclick="closeForm()">Cancel</button><button class="btn" id="phSave" onclick="pplHrSave()">Save details</button></div>
+    <div class="savemsg" id="saveMsg" style="padding-bottom:14px"></div></div>`;
+  document.body.appendChild(wrap);
+}
+async function pplHrSave(){
+  const w=pplRec(), s=pplSrc(w)||{}, btn=el('phSave'); btn.disabled=true; btn.textContent='Saving…'; msg('Uploading…','');
+  try{
+    const hr=await collectHrFields('ph','team/hr',w.full_name);
+    let r;
+    if(w.supplier_engineer_id){
+      r=await sb.from('supplier_engineers').update(Object.assign({rtw_status:val('ph_rtw')||'Not checked'},hr)).eq('id',w.supplier_engineer_id).select();
+      if(!r.error&&(!r.data||!r.data.length)) r={error:{message:'no permission'}};
+    } else r=await pplHrWrite(w, Object.assign({full_name:w.full_name, email:s.email||null, phone:s.phone||null},hr));
+    if(r.error) throw new Error(r.error.message);
+    msg('✓ Saved.','ok'); if(w.supplier_engineer_id){ PPL=null; await pplLoad(); }
+    setTimeout(()=>{ closeForm(); if(CURRENT==='personrec') pplTab('safety'); },500);
+  }catch(e){ btn.disabled=false; btn.textContent='Save details'; msg('Could not save: '+(e.message||e),'err'); }
 }
 /* Rates */
 function pplRatesHtml(){
