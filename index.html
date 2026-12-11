@@ -2967,6 +2967,7 @@ function renderShell(){
       ${nl('📋 Jobs')}
       ${nb('jobreg','📋','Jobs')}
       ${nb('labsched','🗓','Schedule')}
+      ${nb('todos','✅','To-dos')}
       ${nb('jobs','🚦','Job Status')}
       ${nb('risks','⚠','Risk Register')}
       ${nl('💷 Purchasing &amp; Finance')}
@@ -4275,26 +4276,29 @@ const FORMS = {
       </div>
       <div class="frow">
         <div class="fld"><label>Priority</label><select id="f_priority"><option>Priority 1</option><option selected>Priority 2</option><option>Priority 3</option><option>Priority 4</option></select></div>
-        <div class="fld"><label>Status</label><select id="f_status"><option>Logged</option><option>Attending</option><option selected>On site</option><option>Completed</option><option>Follow-up needed</option></select></div>
-      </div>
-      <div class="frow">
-        <div class="fld"><label>Asset reference</label><input id="f_asset" placeholder="e.g. Conveyor 3 / Rack A12"></div>
         <div class="fld"><label>Call-out type</label><input id="f_callout_type" placeholder="e.g. Breakdown"></div>
       </div>
+      <div class="fld"><label>Asset reference</label><input id="f_asset" placeholder="e.g. Conveyor 3 / Rack A12"></div>
       <div class="fld"><label>Fault description <span class="req">*</span></label><textarea id="f_fault" required placeholder="What's the fault?"></textarea></div>
       <div class="fld"><label>Work carried out</label><textarea id="f_work" placeholder="What did you do?"></textarea></div>
       <div class="frow">
         <div class="fld"><label>Parts used</label><input id="f_parts"></div>
         <div class="fld"><label>Downtime (mins)</label><input id="f_downtime" type="number" inputmode="numeric"></div>
       </div>
-      <div class="fld check-row"><input type="checkbox" id="f_followup"><label style="margin:0">Follow-up / return visit required</label></div>
+      <div class="card" style="padding:10px 12px;margin-top:6px">
+        <div class="fld check-row" style="margin-bottom:6px"><input type="checkbox" id="f_done"><label for="f_done" style="margin:0">Has this job been completed?</label></div>
+        <div class="fld check-row" style="margin-bottom:0"><input type="checkbox" id="f_followup" onchange="el('f_fu_box').style.display=this.checked?'':'none'"><label for="f_followup" style="margin:0">Follow-up / return visit required</label></div>
+        <div class="fld" id="f_fu_box" style="display:none;margin:8px 0 0"><label>Why is a follow-up needed? <span class="req">*</span></label><textarea id="f_fureason" rows="2" placeholder="e.g. Replacement motor needed – not in stock. Return visit to fit it."></textarea></div>
+      </div>
     `,
     collect(){return {
       site_id: val('f_site')||null, site_name: val('f_sitename')||null, site_address: val('f_siteaddr')||null,
       engineer: engMultiCollect('f_engineer'), priority: val('f_priority'),
-      status: val('f_status'), asset_reference: val('f_asset'), callout_type: val('f_callout_type'),
+      status: coStatusFrom(el('f_done').checked, el('f_followup').checked), job_completed: el('f_done').checked,
+      asset_reference: val('f_asset'), callout_type: val('f_callout_type'),
       fault_description: val('f_fault'), work_carried_out: val('f_work'), parts_used: val('f_parts'),
       downtime_minutes: num('f_downtime'), follow_up_required: el('f_followup').checked,
+      follow_up_reason: el('f_followup').checked?(val('f_fureason')||null):null, follow_up_status: el('f_followup').checked?'needed':null,
       call_date: new Date().toISOString().slice(0,10)
     };},
     required:['f_sitename','f_engineer','f_fault']
@@ -4399,12 +4403,13 @@ function openForm(type, fromPick, rec){
 }
 function prefillForm(type, r){
   const map={
-    callout:{f_sitename:'site_name',f_engineer:'engineer',f_siteaddr:'site_address',f_site:'site_id',f_priority:'priority',f_status:'status',f_asset:'asset_reference',f_callout_type:'callout_type',f_fault:'fault_description',f_work:'work_carried_out',f_parts:'parts_used',f_downtime:'downtime_minutes',f_signname:'customer_sign_name'},
+    callout:{f_sitename:'site_name',f_engineer:'engineer',f_siteaddr:'site_address',f_site:'site_id',f_priority:'priority',f_fureason:'follow_up_reason',f_asset:'asset_reference',f_callout_type:'callout_type',f_fault:'fault_description',f_work:'work_carried_out',f_parts:'parts_used',f_downtime:'downtime_minutes',f_signname:'customer_sign_name'},
     shift:{f_sitename:'site_name',f_engineer:'engineer',f_siteaddr:'site_address',f_site:'site_id',f_shift:'shift',f_hours:'hours_worked',f_status:'status',f_work:'work_completed',f_issues:'issues',f_signname:'customer_sign_name'}
   }[type]||{};
   Object.keys(map).forEach(id=>{ if(id==='f_engineer') return; const e=el(id); if(e && r[map[id]]!=null) e.value=r[map[id]]; });
   engMultiSet('f_engineer', r.engineer);
-  if(type==='callout'){ const c=el('f_followup'); if(c) c.checked=!!r.follow_up_required; }
+  if(type==='callout'){ const c=el('f_followup'); if(c){ c.checked=!!r.follow_up_required; el('f_fu_box').style.display=c.checked?'':'none'; }
+    const d=el('f_done'); if(d) d.checked=r.job_completed!=null?!!r.job_completed:/complete|closed/i.test(String(r.status||'')); }
   if(type==='shift'){ const c=el('f_nearmiss'); if(c) c.checked=(r.near_miss==='Yes'||r.near_miss===true); }
 }
 function closeForm(){ try{ stopInstallAutosave(); }catch(e){} if(SIG_RESIZE){ window.removeEventListener('resize',SIG_RESIZE); SIG_RESIZE=null; } if(SIG_MOUSEUP){ window.removeEventListener('mouseup',SIG_MOUSEUP); SIG_MOUSEUP=null; } const m=el('modalBg'); if(m) m.remove(); }
@@ -4575,11 +4580,15 @@ async function submitForm(type, editId){
   if(!val('f_client')){ msg('Please choose the client this report is for.','err'); const c=el('f_client'); if(c)c.focus(); return; }
   { const e=rptBeforeSubmit(type, editId); if(e){ msg(e,'err'); return; } }
   for(const id of f.required){ if(!val(id)){ msg('Please fill in the required fields.','err'); el(id).focus(); return; } }
+  if(type==='callout' && el('f_followup').checked && !val('f_fureason')){ msg('Say why a follow-up is needed.','err'); el('f_fureason').focus(); return; }
   const btn=el('saveBtn'); btn.disabled=true; btn.textContent='Saving…'; msg('','');
   // ---- EDIT MODE (admins): update the existing report in place ----
   if(editId){
     const erow=Object.assign(f.collect(), rptFields());
-    if(type==='callout'){ erow.customer_sign_name=val('f_signname')||null; }
+    if(type==='callout'){ erow.customer_sign_name=val('f_signname')||null;
+      const was=(DATA.callouts||[]).find(x=>x.id===editId)||{};
+      if(erow.follow_up_required && was.follow_up_status==='quoted'){ erow.follow_up_status='quoted'; }
+      if(!erow.follow_up_required){ erow.follow_up_quote_id=null; } }
     const {error}=await sb.from(f.table).update(erow).eq('id',editId);
     if(error){ btn.disabled=false; btn.textContent='Save changes'; msg('Could not save: '+error.message,'err'); return; }
     const eref=(f.prefix+'-EDIT-'+editId);
@@ -4607,6 +4616,7 @@ async function submitForm(type, editId){
     // the ONLY copy of the signature — so pdf_url is deliberately left alone.
     const eres=await savePatch(f.table, editId, epatch);
     if(eres.dropped.includes('signature_url')) sigNote=' (signature not stored — run signature_fix_migration.sql)';
+    if(type==='callout' && el('f_followup').checked) coFollowUpEmail(editId);
     msg('✓ Report updated.'+sigNote, sigNote?'err':'ok'); await loadClientData();
     setTimeout(()=>{ closeForm(); go(type==='callout'?'callouts':'shifts'); }, 700); return;
   }
@@ -4630,6 +4640,7 @@ async function submitForm(type, editId){
   if(error){ btn.disabled=false; btn.textContent='Submit report'; msg('Could not save: '+error.message,'err'); return; }
   const id=ins?ins.id:null;
   try{ await rptAfterInsert(type, id); }catch(e){ console.warn('hours',e); }
+  if(type==='callout' && row.follow_up_required && id) coFollowUpEmail(id);
   // 2) Best-effort: upload photos & videos + signature, generate PDF
   btn.textContent='Uploading media…';
   const photoUrls=await uploadCapture(type, id, `${CLIENT.slug}/${ref}`);
@@ -4680,7 +4691,7 @@ function buildPdf(type, row, ref){
   const site=(DATA.sites.find(s=>s.id===row.site_id)||{});
   line('Site', site.code?`${site.code} — ${site.city||''}`:'General');
   line('Engineer', row.engineer);
-  if(type==='callout'){ line('Priority',row.priority); line('Status',row.status); line('Asset',row.asset_reference); line('Fault',row.fault_description); line('Work carried out',row.work_carried_out); line('Parts used',row.parts_used); if(row.downtime_minutes!=null)line('Downtime (mins)',row.downtime_minutes); line('Follow-up required',row.follow_up_required?'Yes':'No'); }
+  if(type==='callout'){ line('Priority',row.priority); line('Job completed',row.job_completed?'Yes':'No'); line('Asset',row.asset_reference); line('Fault',row.fault_description); line('Work carried out',row.work_carried_out); line('Parts used',row.parts_used); if(row.downtime_minutes!=null)line('Downtime (mins)',row.downtime_minutes); line('Follow-up required',row.follow_up_required?'Yes':'No'); if(row.follow_up_required) line('Why a follow-up is needed',row.follow_up_reason); }
   else { line('Shift',row.shift); line('Hours worked',row.hours_worked); line('Status',row.status); line('Work completed',row.work_completed); line('Issues / handover',row.issues); line('Near-miss',row.near_miss); }
   if(CAPTURE.gps) line('Location', `${CAPTURE.gps.lat.toFixed(5)}, ${CAPTURE.gps.lng.toFixed(5)} (±${CAPTURE.gps.acc}m)`);
   // photos
@@ -4955,17 +4966,17 @@ async function submitCheckIn(){
    DOWNLOAD ANY REPORT AS PDF  — opens the stored PDF if present, else
    builds a branded one from the record (works for imported records too).
    =================================================================== */
-async function downloadRecordPdf(type,id,given){
+async function downloadRecordPdf(type,id,given,asBlob){
   const map={callout:DATA.callouts,shift:DATA.shifts,daily:DATA.daily,request:DATA.requests,quote:DATA.requests,install:DATA.progress};
   const rec=given||(map[type]||[]).find(r=>r.id===id); if(!rec){ alert('Report not found.'); return; }
   const recClient=((CLIENTS||[]).find(c=>c.id===rec.client_id)||CLIENT||{});
-  if(rec.pdf_url){ window.open(rec.pdf_url,'_blank'); return; }
-  if(!window.jspdf){ alert('PDF tool still loading — try again in a moment.'); return; }
+  if(rec.pdf_url && !asBlob){ window.open(rec.pdf_url,'_blank'); return; }
+  if(!window.jspdf){ if(asBlob) throw new Error('The PDF tool hasn’t loaded.'); alert('PDF tool still loading — try again in a moment.'); return; }
   const titleMap={callout:'Call-Out Report',shift:'Shift Report',daily:'Daily Site Report',request:'Work Request',install:'Install Report',quote:'Quote Request'};
   const site=(DATA.sites||[]).find(s=>s.id===rec.site_id)||{};
   const siteName=rec.site_name||site.code||site.city||'';
   const F={
-    callout:[['Reference',rec.job_number],['Site',rec.site_name||site.code||site.city],['Site address',rec.site_address],['Date',rec.call_date||rec.submitted_at],['Engineer',rec.engineer],['Priority',rec.priority],['Status',rec.status],['Asset',rec.asset_reference],['Fault',rec.fault_description],['Root cause',rec.root_cause],['Work carried out',rec.work_carried_out],['Parts used',rec.parts_used],['Downtime (mins)',rec.downtime_minutes],['Notes',rec.internal_notes],['Signed by',rec.customer_sign_name]],
+    callout:[['Reference',rec.job_number],['Site',rec.site_name||site.code||site.city],['Site address',rec.site_address],['Date',rec.call_date||rec.submitted_at],['Engineer',rec.engineer],['Priority',rec.priority],['Job completed',rec.job_completed==null?rec.status:(rec.job_completed?'Yes':'No')],['Asset',rec.asset_reference],['Fault',rec.fault_description],['Root cause',rec.root_cause],['Work carried out',rec.work_carried_out],['Parts used',rec.parts_used],['Downtime (mins)',rec.downtime_minutes],['Follow-up required',rec.follow_up_required?'Yes':''],['Why a follow-up is needed',rec.follow_up_required?rec.follow_up_reason:''],['Notes',rec.internal_notes],['Signed by',rec.customer_sign_name]],
     shift:[['Date',rec.shift_date||rec.submitted_at],['Site',rec.site_name||site.code||site.city],['Site address',rec.site_address],['Shift',rec.shift],['Engineer',rec.engineer],['Status',rec.status],['Hours worked',rec.hours_worked],['Work completed',rec.work_completed],['Issues / handover',rec.issues],['Signed by',rec.customer_sign_name]],
     daily:[['Date',rec.report_date||rec.submitted_at],['Supervisor',rec.supervisor],['Status',rec.status],['Progress %',rec.progress_pct],['Work completed',rec.work_completed],['Planned tomorrow',rec.work_planned_tomorrow],['Blockers',rec.blockers],['Hours',rec.hours_worked]],
     request:[['Title',rec.title],['Type',rec.work_type],['Discipline',rec.discipline],['System',rec.system_type],['Priority',rec.priority],['Scope',rec.scope],['Quantity / scale',rec.quantity_scale],['Site',rec.site_address],['Access',rec.site_access],['Required start',rec.required_start],['Deadline',rec.deadline],['Drawings',rec.drawings_available],['Budget',rec.budget_indication],['Contact',[rec.contact_name,rec.contact_phone,rec.contact_email].filter(Boolean).join(' · ')],['Status',rec.status],['Notes',rec.notes]],
@@ -5010,8 +5021,9 @@ async function downloadRecordPdf(type,id,given){
       }
     }
     doc.setTextColor(150,160,175);doc.setFontSize(8);doc.text('Generated by Mercury Operations Platform · '+new Date().toLocaleString('en-GB'),40,H-26);
+    if(asBlob) return doc.output('blob');
     doc.save((type)+'-'+(rec.job_number||rec.title||id).toString().replace(/[^a-z0-9]/gi,'_').slice(0,30)+'.pdf');
-  }catch(e){ alert('Could not build PDF: '+(e.message||e)); }
+  }catch(e){ if(asBlob) throw e; alert('Could not build PDF: '+(e.message||e)); }
 }
 
 /* ============ CALL-OUT REPORTS ============ */
@@ -5080,7 +5092,7 @@ function pageCallouts(){
       <td>${coStatusCell(r)}</td>
       <td>${esc(String(r.fault_description||'').slice(0,80))}</td>
       <td>${sigCell('callout',r)}</td>
-      <td style="white-space:nowrap">${pdfCell('callout',r)}${isEditor()?` <button class="edit-btn" onclick="editReport('callout','${r.id}')">Edit</button> <button class="edit-btn" onclick="openMoveReport('callout','${r.id}')" title="Move to the correct client">↪ Move</button>`:''}</td></tr>`).join('')||'<tr><td colspan="10" class="muted" style="padding:12px">No call-outs match.</td></tr>'}</tbody></table></div>`;
+      <td style="white-space:nowrap">${coQuoteBtn(r)}${pdfCell('callout',r)}${isEditor()?` <button class="edit-btn" onclick="editReport('callout','${r.id}')">Edit</button> <button class="edit-btn" onclick="openMoveReport('callout','${r.id}')" title="Move to the correct client">↪ Move</button>`:''}</td></tr>`).join('')||'<tr><td colspan="10" class="muted" style="padding:12px">No call-outs match.</td></tr>'}</tbody></table></div>`;
 }
 
 /* ============ SHIFT REPORTS ============ */
@@ -7248,7 +7260,7 @@ const CLIENT_SCOPED_PAGES=['sites','schedule','rota','teams','callouts','shifts'
 const TITLES={hq:'HQ — Business Overview',digest:'Daily Digest',clients:'Clients',jobs:'Job Status — Mobilisation Control',completed:'Completed Works',crm:'Pipeline',pipeline:'Pipeline',command:'Command Centre',checkins:'Site Check-ins',engineers:'Engineers',personrec:'Engineer',compliance:'Compliance — Expiries & Right to Work',overview:'Programme Overview',sites:'Progress',schedule:'Schedule',rota:'Shift Rota',teams:'Site Team Profiles',installs:'Install Reports',risks:'Risk Register',callouts:'Call-Out Reports',shifts:'Shift Reports',reports:'Activity Feed',gallery:'Photo Evidence',analytics:'Analytics & Insights',documents:'Documents',notify:'Email Updates',project:'Project Plan',requests:'Work Requests',quotes:'Quote Requests',quality:'Quality & Handover',suppliers:'Suppliers — Labour Partners',finance:'Profit & Margins',sup_home:'Dashboard',sup_engineers:'Engineers',sup_jobs:'Bookings',sup_timesheets:'Timesheets',sup_feedback:'Performance & Feedback',sup_docs:'Compliance & Documents'};
 TITLES.labsched='Schedule'; TITLES.rota='Team on site'; TITLES.enginv='Engineer invoices'; TITLES.myinv='My POs & invoices'; TITLES.myjobs='My jobs'; TITLES.myreports='My reports'; TITLES.jobphotos='Job Photos'; TITLES.myrisks='Risk Register';
 function go(page){
-  CURRENT=page;
+  CURRENT=page; if(PROFILE&&PROFILE.role==='admin') setTimeout(()=>todoBadge(),0);
   document.querySelectorAll('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
   const pt=el('pageTitle'); if(pt) pt.textContent=TITLES[page]||'';
   // Office staff: the small heading shows the client only on pages that work on the selected client
@@ -7275,6 +7287,7 @@ function go(page){
     else if(page==='myreports')html=pageMyReports();
     else if(page==='enginv')html=pageEngInv();
     else if(page==='labsched')html=pageLabSchedule();
+    else if(page==='todos')html=pageTodos();
     else if(page==='sup_pos')html=pageSupPOs();
     else if(page==='sup_company')html=pageSupCompany();
     else if(page==='finance')html=pageFinance();
@@ -7824,7 +7837,7 @@ async function openQuote(id, asLead, preset){
   try{ await qLoadContacts(); }catch(e){ console.warn('contacts',e); }
   if(!id){
     const base=asLead?{status:'lead',revision:1,follow_up_date:qAddDays(7)}:{status:'pending',revision:1,valid_until:qAddDays(30),terms:Q_DEFAULT_TERMS};
-    QEDIT={q:{...base, project_owner:PROFILE.id, ...(preset&&preset.q||{})}, lines:[], versions:[], atts:[], fromRequest:preset&&preset.request||null};
+    QEDIT={q:{...base, project_owner:PROFILE.id, ...(preset&&preset.q||{})}, lines:[], versions:[], atts:[], fromRequest:preset&&preset.request||null, fromCallout:preset&&preset.callout||null};
     return renderQuoteModal();
   }
   const q=(QUOTES||[]).find(x=>x.id===id); if(!q) return;
@@ -7913,6 +7926,7 @@ function renderQuoteModal(){
   const acc=q.status==='accepted'||q.job_id ? `<div class="box" style="background:var(--green-soft);border-radius:10px;padding:10px 12px;font-size:12.5px;margin-bottom:12px"><b>Accepted</b> ${jobDate(q.accepted_on)} by ${esc(q.accepted_by_name||'client')} — ${q.acceptance_method==='purchase_order'?'PO '+esc(q.client_po_ref||''):'written confirmation'}${q.acceptance_note?' · '+esc(q.acceptance_note):''}${q.job_id?` · <b>converted into job ${esc(q.quote_ref)}</b>`:''}</div>` : '';
   const rej=q.status==='rejected'?`<div class="box" style="background:var(--red-soft,rgba(239,68,68,.12));border-radius:10px;padding:10px 12px;font-size:12.5px;margin-bottom:12px"><b>Lost</b>${q.lost_reason?' — '+esc(lostLabel(q.lost_reason)):''}${q.rejected_reason?' · '+esc(q.rejected_reason):''}</div>`:'';
   const fromReq=QEDIT.fromRequest?`<div class="box" style="background:var(--panel2);border:1px dashed var(--line2);border-radius:10px;padding:10px 12px;font-size:12.5px;margin-bottom:12px">From the client’s request <b>${esc(QEDIT.fromRequest.title||'')}</b>. Their details are filled in below${(QEDIT.fromRequest.media_links||[]).length?`, and their ${QEDIT.fromRequest.media_links.length} photo(s) will be added as attachments`:''}.</div>`:'';
+  const fromCo=QEDIT.fromCallout?`<div class="box" style="background:var(--panel2);border:1px dashed var(--line2);border-radius:10px;padding:10px 12px;font-size:12.5px;margin-bottom:12px">Follow-up from call-out report <b>${esc(QEDIT.fromCallout.job_number||'')}</b>. Its details are filled in below, the report will be added as an attachment, and the call-out will be marked <b>Follow-up quoted</b>.</div>`:'';
   const arch=q.archived_at?`<div class="box" style="background:var(--amber-soft);border-radius:10px;padding:10px 12px;font-size:12.5px;margin-bottom:12px"><b>Archived</b> ${jobDate(q.archived_at)} — ${esc(q.archive_reason||'')}</div>`:'';
   const canBack=typeof qCanRestore==='function'&&qCanRestore();
   const vers=(QEDIT.versions||[]).length?`<div class="muted" style="font-size:12px;margin-top:8px">${q.restored_from_revision?`<b>This revision is a copy of the ${qRevLabel(q.restored_from_revision)==='Original'?'original':qRevLabel(q.restored_from_revision)}.</b> `:''}Previous versions: ${QEDIT.versions.map(v=>`<a href="#" onclick="event.preventDefault();qShowVersion(${v.revision})">${qRevLabel(v.revision)}</a> (${jobDate(v.saved_at)})${canBack?` <button class="btn-ghost" style="padding:2px 8px;font-size:11.5px" onclick="qRestoreVersion(${v.revision})">Go back to ${qRevLabel(v.revision)==='Original'?'the original':qRevLabel(v.revision)}</button>`:''}`).join(' · ')}</div>`:'';
@@ -7944,7 +7958,7 @@ function renderQuoteModal(){
     <div class="modal-b">
       ${isNew?`<div class="box" style="background:var(--panel2);border:1px dashed var(--line2);border-radius:10px;padding:10px 12px;font-size:12.5px;margin-bottom:12px">${lead?'A lead is possible work that needs following up before it’s priced. It gets an <b>L number</b> now, and its <b>Q number</b> when you start pricing it.':'The Q reference is issued when you create the quote and stays with the work for life, through to the job and invoice.'} The trading company can’t be changed afterwards.</div>`:''}
       ${lead&&!isNew?`<div class="box" style="background:var(--panel2);border:1px dashed var(--line2);border-radius:10px;padding:10px 12px;font-size:12.5px;margin-bottom:12px">This is a <b>lead</b>: follow it up, then use <b>Start pricing</b> when it needs a price. It takes its Q number at that point.</div>`:''}
-      ${fromReq}${q.copied_from_label?`<div class="box" style="background:var(--panel2);border:1px dashed var(--line2);border-radius:10px;padding:10px 12px;font-size:12.5px;margin-bottom:12px">Copied from ${(QUOTES||[]).some(x=>x.id===q.copied_from_quote)?`<a href="#" onclick="event.preventDefault();closeForm();openQuote('${q.copied_from_quote}')"><b>${esc(q.copied_from_label)}</b></a>`:`<b>${esc(q.copied_from_label)}</b>`}.</div>`:''}${acc}${rej}${arch}
+      ${fromReq}${fromCo}${q.copied_from_label?`<div class="box" style="background:var(--panel2);border:1px dashed var(--line2);border-radius:10px;padding:10px 12px;font-size:12.5px;margin-bottom:12px">Copied from ${(QUOTES||[]).some(x=>x.id===q.copied_from_quote)?`<a href="#" onclick="event.preventDefault();closeForm();openQuote('${q.copied_from_quote}')"><b>${esc(q.copied_from_label)}</b></a>`:`<b>${esc(q.copied_from_label)}</b>`}.</div>`:''}${acc}${rej}${arch}
       <div class="frow">
         <div class="fld"><label>Trading company <span class="req">*</span></label>${isNew
           ? `<select id="qe_entity" onchange="qEntityChanged()"><option value="">— choose —</option>${JOBREG_ENTITIES.filter(e=>e.active).map(e=>`<option value="${e.code}" ${e.code===q.entity_code?'selected':''}>${esc(e.code+' — '+e.legal_name)}</option>`).join('')}</select>`
@@ -8046,6 +8060,7 @@ async function saveQuote(issue){
       if(links.length){ const rows=links.filter(Boolean).map((u,i)=>({quote_id:saved.id, doc_type:'photo', title:`Client request photo ${i+1}`, file_url:u, file_name:String(u).split('/').pop().split('?')[0]}));
         const ra=await sb.from('commercial_attachments').insert(rows); if(ra.error) console.warn('request photos',ra.error); }
       if(QEDIT.fromRequest && typeof qreqReload==='function') qreqReload();
+      if(QEDIT.fromCallout){ msg('Attaching the call-out report…'); await coAttachToQuote(QEDIT.fromCallout, saved); }
     } else {
       const r=await sb.from('quotes').update(head).eq('id',q.id).select(); if(r.error) throw r.error;
       if(!r.data||!r.data.length) throw new Error('The change was not saved — you may not have permission.'); saved=r.data[0];
@@ -8308,11 +8323,13 @@ function qConvertForm(){
       <div class="box" style="background:var(--panel2);border:1px dashed var(--line2);border-radius:10px;padding:10px 12px;font-size:12.5px;margin-bottom:12px">
         Job <b>${esc(q.quote_ref)}</b> will be created for <b>${esc(jobClientName(q.client_id))}</b> with a contract value of <b>${jobMoney(q.total_sell,q.currency)}</b> (excl. VAT). The quote’s costs become the job’s original budget, which is then locked, and its attachments come with it. This can’t be undone.</div>
       ${q.status==='accepted'?`<div class="box" style="background:var(--green-soft);border-radius:10px;padding:10px 12px;font-size:12.5px;margin-bottom:12px">Acceptance already recorded: ${q.acceptance_method==='purchase_order'?'PO '+esc(q.client_po_ref||''):'written confirmation'} on ${jobDate(q.accepted_on)}. You can still attach the PO below.</div>`:''}
-      <div class="fld"><label>Received <span class="req">*</span></label><select id="qc_method" ${q.status==='accepted'?'disabled':''} onchange="el('qc_po_row').style.display=this.value==='purchase_order'?'':'none'"><option value="purchase_order" ${q.acceptance_method!=='written_confirmation'?'selected':''}>Client purchase order</option><option value="written_confirmation" ${q.acceptance_method==='written_confirmation'?'selected':''}>Written confirmation (e.g. email)</option></select></div>
+      <div class="fld"><label>Received <span class="req">*</span></label><select id="qc_method" ${q.status==='accepted'?'disabled':''} onchange="qcMethodChanged()"><option value="purchase_order" ${q.acceptance_method!=='written_confirmation'?'selected':''}>Client purchase order</option><option value="written_confirmation" ${q.acceptance_method==='written_confirmation'?'selected':''}>Written confirmation (e.g. email)</option>${q.status==='accepted'?'':'<option value="cc_message">No PO – client confirmed by text / WhatsApp / email (screenshot)</option><option value="cc_verbal">No PO – client confirmed verbally</option>'}</select></div>
+      ${q.status==='accepted'?'':ccFieldsHtml(q)}
       <div class="fld" id="qc_po_row" style="${q.acceptance_method==='written_confirmation'?'display:none':''}"><label>Client PO number <span class="req">*</span></label><input id="qc_po" value="${esc(q.client_po_ref||'')}" ${q.status==='accepted'?'disabled':''}></div>
-      <div class="frow"><div class="fld"><label>Date received <span class="req">*</span></label><input id="qc_date" type="date" value="${esc(String(q.accepted_on||ymd(new Date())).slice(0,10))}" ${q.status==='accepted'?'disabled':''}></div>
+      <div class="frow"><div class="fld"><label id="qc_date_l">Date received <span class="req">*</span></label><input id="qc_date" type="date" value="${esc(String(q.accepted_on||ymd(new Date())).slice(0,10))}" ${q.status==='accepted'?'disabled':''}></div>
+        <div class="fld" id="qc_time_row" style="display:none"><label>Time confirmed <span class="req">*</span></label><input id="qc_time" type="time" value="${new Date().toTimeString().slice(0,5)}"></div>
         <div class="fld"><label>Accepted by (client contact)</label><input id="qc_name" value="${esc(q.accepted_by_name||q.contact_name||'')}" ${q.status==='accepted'?'disabled':''}></div></div>
-      <div class="fld"><label>Attach the PO PDF or confirmation email</label><input id="qc_file" type="file"></div>
+      <div class="fld" id="qc_file_row"><label>Attach the PO PDF or confirmation email</label><input id="qc_file" type="file"></div>
       <div class="fld"><label>Note</label><input id="qc_note" value="${esc(q.acceptance_note||'')}" ${q.status==='accepted'?'disabled':''} placeholder="Optional — needed for a written confirmation if nothing is attached"></div>
       <div class="muted" style="font-size:12.5px">Project Owner / Manager on the job: <b>${esc(qOwnerName(q.project_owner))}</b> (from the quote).</div>
     </div>
@@ -8322,6 +8339,7 @@ function qConvertForm(){
 }
 async function qConvert(){
   const q=QEDIT.q, v=k=>el(k).value.trim(), method=v('qc_method');
+  if(method==='cc_message'||method==='cc_verbal') return qConvertCc();
   if(q.status!=='accepted'){
     if(method==='purchase_order' && !v('qc_po')) return msg('Enter the client’s PO number.','err');
     if(!v('qc_date')) return msg('Enter the date it was received.','err');
@@ -9348,7 +9366,8 @@ async function loadJobPnl(){
 }
 
 /* ---------- P&L block inside the job ---------- */
-async function jobLoadPnl(j){ await jobLoadPnlCore(j); const box=el('jobPnl'); if(!box) return; const d=document.createElement('div'); d.id='jobSchedBox'; d.className='card'; d.style.cssText='padding:10px 14px;margin-bottom:14px'; d.innerHTML='<span class="muted">Checking the schedule…</span>'; box.appendChild(d); schJobSummary(j.id); }
+async function jobLoadPnl(j){ await jobLoadPnlCore(j); const box=el('jobPnl'); if(!box) return; const d=document.createElement('div'); d.id='jobSchedBox'; d.className='card'; d.style.cssText='padding:10px 14px;margin-bottom:14px'; d.innerHTML='<span class="muted">Checking the schedule…</span>'; box.appendChild(d); schJobSummary(j.id);
+  const t=document.createElement('div'); t.id='jobTodoBox'; box.insertBefore(t, box.firstChild); todoJobBox(j.id); }
 async function jobLoadPnlCore(j){
   const box=el('jobPnl'); if(!box) return;
   try{ await poEnsurePerms(); }catch(e){}
@@ -9782,6 +9801,304 @@ async function billPayment(sid){
   if(await billUpdate(sid,{payment_status:v, paid_date:v==='paid'?ymd(new Date()):null})) billRefresh();
 }
 
+/* ===================================================================
+   CLIENT CONFIRMATION (no PO)  —  when a client confirms by text, WhatsApp,
+   email or verbally instead of raising a PO. A letter-headed PDF is made from
+   the screenshot(s) and becomes the job's formal confirmation, numbered
+   CC-<job ref>, used wherever a client PO number would be.
+   =================================================================== */
+let CCSHOTS=[];
+function ccFieldsHtml(q){
+  CCSHOTS=[];
+  return `<div id="qc_cc" style="display:none">
+    <div class="box" style="background:var(--panel2);border:1px dashed var(--line2);border-radius:10px;padding:10px 12px;font-size:12.5px;margin-bottom:12px">
+      A letter-headed <b>client confirmation</b> PDF will be made and used in place of a PO. Its number, <b>CC-${esc(q.quote_ref||'')}</b>, is used as the client PO reference on the job and invoices.</div>
+    <div id="qc_cc_msg">
+      <div class="fld"><label>How did they confirm? <span class="req">*</span></label><select id="qc_via"><option>Text message</option><option>WhatsApp</option><option>Email</option><option>Other message</option></select></div>
+      <div class="fld"><label>Screenshot of the client’s confirmation <span class="req">*</span></label>
+        <input id="qc_shot" type="file" accept="image/*" multiple onchange="ccShotFiles(this.files);this.value=''">
+        <div tabindex="0" onpaste="ccShotPaste(event)" style="margin-top:6px;border:1px dashed var(--line2);border-radius:10px;padding:10px;font-size:12.5px;color:var(--muted);text-align:center;cursor:text">…or click here and press <b>Ctrl+V</b> (⌘V on a Mac) to paste a screenshot</div>
+        <div id="qc_shots" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"></div></div>
+    </div>
+    <div id="qc_cc_verbal" style="display:none">
+      <div class="frow"><div class="fld"><label>How</label><select id="qc_vhow"><option>Phone call</option><option>In person</option><option>Video call</option></select></div>
+        <div class="fld"><label>Taken by (Mercury)</label><input id="qc_vby" value="${esc(PROFILE.full_name||PROFILE.email||'')}"></div></div>
+      <div class="fld"><label>Screenshot or photo (optional)</label><input id="qc_shot2" type="file" accept="image/*" multiple onchange="ccShotFiles(this.files);this.value=''"></div>
+      <div id="qc_shots2" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"></div>
+    </div></div>`;
+}
+function qcMethodChanged(){
+  const m=val('qc_method'), cc=m==='cc_message'||m==='cc_verbal';
+  el('qc_po_row').style.display=m==='purchase_order'?'':'none';
+  const box=el('qc_cc'); if(box) box.style.display=cc?'':'none';
+  if(el('qc_cc_msg')) el('qc_cc_msg').style.display=m==='cc_message'?'':'none';
+  if(el('qc_cc_verbal')) el('qc_cc_verbal').style.display=m==='cc_verbal'?'':'none';
+  el('qc_file_row').style.display=cc?'none':'';
+  el('qc_time_row').style.display=cc?'':'none';
+  el('qc_date_l').innerHTML=(cc?'Date confirmed':'Date received')+' <span class="req">*</span>';
+}
+function ccShotPaste(e){
+  const items=[...((e.clipboardData||{}).items||[])].filter(i=>i.type&&i.type.startsWith('image/'));
+  if(!items.length) return; e.preventDefault(); ccShotFiles(items.map(i=>i.getAsFile()));
+}
+async function ccShotFiles(files){
+  for(const f of [...files]){
+    if(!f) continue;
+    if(CCSHOTS.length>=4){ msg('Up to 4 screenshots.','err'); break; }
+    if(!/^image\//.test(f.type||'')){ msg('Please add a picture (PNG or JPG). Save an email as a screenshot first.','err'); continue; }
+    try{ CCSHOTS.push(await ccReadImage(f)); }catch(e){ msg('That picture couldn’t be read: '+(e.message||e),'err'); }
+  }
+  ccShotsDraw();
+}
+function ccReadImage(f){
+  return new Promise((res,rej)=>{
+    const url=URL.createObjectURL(f), img=new Image();
+    img.onload=()=>{ const sc=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight)), w=Math.max(1,Math.round(img.naturalWidth*sc)), h=Math.max(1,Math.round(img.naturalHeight*sc));
+      const c=document.createElement('canvas'); c.width=w; c.height=h; const x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,w,h); x.drawImage(img,0,0,w,h);
+      URL.revokeObjectURL(url); res({dataUrl:c.toDataURL('image/jpeg',0.88), w, h, file:f, name:f.name||'screenshot.png'}); };
+    img.onerror=()=>{ URL.revokeObjectURL(url); rej(new Error('not a picture this browser can open')); };
+    img.src=url;
+  });
+}
+function ccShotsDraw(){
+  const html=CCSHOTS.map((s,i)=>`<div style="position:relative"><img src="${s.dataUrl}" style="height:90px;border-radius:8px;border:1px solid var(--line2)"><button class="btn-ghost" style="position:absolute;top:2px;right:2px;padding:0 6px;font-size:11px" onclick="CCSHOTS.splice(${i},1);ccShotsDraw()">✕</button></div>`).join('');
+  ['qc_shots','qc_shots2'].forEach(id=>{ const b=el(id); if(b) b.innerHTML=html; });
+}
+function ccPdf(o){
+  if(!window.jspdf) throw new Error('The PDF tool hasn’t loaded. Please refresh the page and try again.');
+  const {jsPDF}=window.jspdf, doc=new jsPDF({unit:'pt',format:'a4'});
+  const W=doc.internal.pageSize.getWidth(), H=doc.internal.pageSize.getHeight(), L=50, R=W-50;
+  let y=0;
+  const frame=()=>{ try{ doc.addImage(SBA_LOGO,'JPEG',R-150,26,150,58); }catch(e){}
+    doc.setFont('helvetica','normal'); doc.setFontSize(7); doc.setTextColor(60,60,60);
+    SBA_FOOT.forEach((t,i)=>doc.text(t,W/2,H-40+i*9,{align:'center'})); y=110; };
+  const rich=(t,size)=>{ doc.setFontSize(size||10.5); doc.setTextColor(30,30,30);
+    const words=[]; String(t).split(/(\*\*.+?\*\*)/).forEach(seg=>{ const b=/^\*\*.+\*\*$/.test(seg); (b?seg.slice(2,-2):seg).split(/(\s+)/).forEach(wd=>{ if(!wd) return; if(!wd.trim()){ if(words.length) words[words.length-1][0]+=' '; return; } words.push([wd,b]); }); });
+    let line=[], lw=0; const lines=[];
+    words.forEach(([wd,b])=>{ doc.setFont('helvetica',b?'bold':'normal'); const ww=doc.getTextWidth(wd); if(lw+doc.getTextWidth(wd.trimEnd())>R-L && line.length){ lines.push(line); line=[]; lw=0; } line.push([wd,b]); lw+=ww; });
+    if(line.length) lines.push(line);
+    lines.forEach(ln=>{ let xx=L; const runs=[]; ln.forEach(([wd,b])=>{ const r=runs[runs.length-1]; if(r&&r[1]===b) r[0]+=wd; else runs.push([wd,b]); });
+      runs.forEach(([t,b],k)=>{ doc.setFont('helvetica',b?'bold':'normal'); const tt=k===runs.length-1?t.trimEnd():t; doc.text(tt,xx,y); xx+=doc.getTextWidth(tt.replace(/ $/,''))+(/ $/.test(tt)?doc.getTextWidth(' ')*1.15:0); }); y+=(size||10.5)*1.4; });
+  };
+  frame(); doc.setTextColor(31,47,69);
+  doc.setFont('helvetica','bold'); doc.setFontSize(18); doc.text('Client Confirmation of Works',L,y); y+=10;
+  doc.setDrawColor(205,239,217); doc.setLineWidth(1); doc.line(L,y,R,y); y+=18;
+  doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor(45,179,106); doc.text('Confirmation reference: '+o.ref,L,y);
+  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(107,123,140); doc.text('Issued '+jobDate(ymd(new Date())),R,y,{align:'right'}); y+=20;
+  const when=`${jobDate(o.date)} at ${o.time}`;
+  rich(o.verbal
+    ? `**${o.client}** confirmed verbally (${o.how.toLowerCase()}) to ${o.takenBy||'Mercury'} that the works in quote **${o.quote}** may go ahead. The confirmation was given by **${o.by}** on **${when}**.`
+    : `**${o.client}** has confirmed by ${o.how.toLowerCase()} that the works in quote **${o.quote}** may go ahead, as shown in the screenshot${o.shots.length===1?'':'s'} below. The confirmation was sent by **${o.by}** on **${when}**.`);
+  y+=6;
+  const rows=[['Client',o.client],['Site / location',o.location||'—'],['Quote',o.quote],['Value of works',o.value+' (excl. VAT)'],['Confirmed by',o.by],['How',o.verbal?'Verbally – '+o.how.toLowerCase():o.how],['Date and time',when],['Recorded by',o.recordedBy+' on '+jobDate(ymd(new Date()))]];
+  doc.setLineWidth(0.6); doc.setDrawColor(211,233,220); const top=y;
+  rows.forEach(([k,v],i)=>{ const vl=doc.splitTextToSize(String(v||'—'),R-L-140), h=Math.max(18,vl.length*12+6);
+    if(i%2===0){ doc.setFillColor(243,251,246); doc.rect(L,y,R-L,h,'F'); }
+    doc.setFont('helvetica','bold'); doc.setFontSize(8.5); doc.setTextColor(107,123,140); doc.text(k.toUpperCase(),L+8,y+12);
+    doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.setTextColor(30,30,30); doc.text(vl,L+140,y+12); y+=h; });
+  doc.rect(L,top,R-L,y-top);
+  y+=18;
+  rich(`This confirmation takes the place of a client purchase order for these works. Please quote **${o.ref}** on invoices and correspondence.`,9.5);
+  // screenshots
+  o.shots.forEach((s,i)=>{
+    let space=H-70-y-16;
+    if(space<220){ doc.addPage(); frame(); space=H-70-y-16; }
+    doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(107,123,140); doc.text(o.shots.length>1?`CLIENT CONFIRMATION – SCREENSHOT ${i+1} OF ${o.shots.length}`:'CLIENT CONFIRMATION – SCREENSHOT',L,y+4); y+=12;
+    const maxW=R-L, sc=Math.min(maxW/s.w, space/s.h), w=s.w*sc, h=s.h*sc, x=L+(maxW-w)/2;
+    try{ doc.addImage(s.dataUrl,'JPEG',x,y,w,h); }catch(e){}
+    doc.setDrawColor(211,233,220); doc.rect(x,y,w,h); y+=h+18;
+  });
+  return doc.output('blob');
+}
+async function qConvertCc(){
+  const q=QEDIT.q, m=val('qc_method'), verbal=m==='cc_verbal';
+  const date=val('qc_date'), time=val('qc_time'), by=String(val('qc_name')||'').trim(), note=String(val('qc_note')||'').trim();
+  if(!date) return msg('Enter the date the client confirmed.','err');
+  if(!time) return msg('Enter the time the client confirmed.','err');
+  if(!by) return msg('Enter who at the client confirmed it (Accepted by).','err');
+  if(!verbal && !CCSHOTS.length) return msg('Add the screenshot of the client’s confirmation.','err');
+  const ref='CC-'+q.quote_ref, how=verbal?val('qc_vhow'):val('qc_via');
+  const b=el('qcGo'); if(b) b.disabled=true;
+  try{
+    msg('Making the confirmation PDF…');
+    const blob=ccPdf({ref, client:jobClientName(q.client_id), location:[jobSiteName(q.site_id),q.location].filter(Boolean).join(' · '),
+      quote:`${q.quote_ref}${q.title?' – '+q.title:''}`, value:jobMoney(q.total_sell,q.currency), by, how, verbal, takenBy:verbal?val('qc_vby'):'',
+      date, time, recordedBy:PROFILE.full_name||PROFILE.email||'', shots:CCSHOTS});
+    const att=await qUploadCommercial(`quotes/${q.quote_ref}/attachments`, new File([blob], `${ref} Client confirmation.pdf`, {type:'application/pdf'}));
+    msg('Creating the job…');
+    const r=await sb.rpc('convert_quote_with_po',{p_quote:q.id, p_method:'written_confirmation', p_po_ref:ref,
+      p_received_on:date, p_accepted_by:by, p_note:`${ref} – no client PO; confirmed ${verbal?'verbally ('+how.toLowerCase()+')':'by '+how.toLowerCase()} on ${jobDate(date)} at ${time}${note?' · '+note:''}`, p_attachment:att});
+    if(r.error) throw r.error;
+    const fr=await sb.from('quotes').select('*').eq('id',q.id).single(); if(!fr.error) qStore(fr.data);
+    const jobId=fr.data&&fr.data.job_id;
+    if(jobId){
+      // the confirmation number stands in for the client PO number
+      await sb.from('jobs').update({client_po_ref:ref}).eq('id',jobId);
+      try{ await sb.from('quotes').update({client_po_ref:ref}).eq('id',q.id); }catch(e){}
+      // keep the original screenshots too
+      for(const [i,s] of CCSHOTS.entries()){
+        try{ const meta=await qUploadCommercial(`quotes/${q.quote_ref}/attachments`, s.file);
+          await sb.from('commercial_attachments').insert({quote_id:q.id, job_id:jobId, doc_type:'client_confirmation', title:`${ref} – original screenshot${CCSHOTS.length>1?' '+(i+1):''}`, ...meta}); }catch(e){ console.warn('screenshot copy',e); }
+      }
+    }
+    JOBREG=null;
+    msg(`✓ Job ${q.quote_ref} created, with client confirmation ${ref}.`,'ok');
+    setTimeout(()=>{ closeForm(); go('jobreg'); }, 1100);
+  }catch(e){ msg('Not converted: '+(e.message||e),'err'); if(b) b.disabled=false; }
+}
+
+/* ===================================================================
+   JOB TO-DOS — completion items that weren't ticked, kept on the job
+   and on the To-dos page until someone ticks them off.
+   =================================================================== */
+let TODOS=null, TODO_N=null, TODO_BUSY=false, TODO_F='open';
+TITLES.todos='To-dos';
+async function todoLoad(){
+  const r=await sb.from('job_actions').select('*').order('created_at',{ascending:false}).limit(1000);
+  if(r.error){ TODOS={error:r.error.message}; return; }
+  TODOS=r.data||[]; TODO_N=TODOS.filter(t=>t.status==='open').length; todoBadgeDraw();
+}
+function todoBadgeDraw(){
+  const b=document.querySelector('.nav-btn[data-page="todos"]'); if(!b) return;
+  let s=b.querySelector('.nav-badge'); const n=TODO_N||0;
+  if(n){ if(!s){ s=document.createElement('span'); s.className='nav-badge'; b.appendChild(s); } s.textContent=n; } else if(s) s.remove();
+}
+async function todoBadge(force){
+  if(!PROFILE||PROFILE.role!=='admin') return;
+  if(force) TODO_N=null;
+  if(TODO_N===null && !TODO_BUSY){ TODO_BUSY=true;
+    try{ const r=await sb.from('job_actions').select('id',{count:'exact',head:true}).eq('status','open'); TODO_N=r.error?0:(r.count||0); }catch(e){ TODO_N=0; }
+    TODO_BUSY=false; }
+  todoBadgeDraw();
+}
+function todoJob(t){ return (JOBREG||[]).find(j=>j.id===t.job_id)||{}; }
+function todoActions(t,small){
+  const pad=small?'padding:3px 9px;font-size:12px':'padding:4px 10px';
+  if(t.status!=='open') return '';
+  return `${t.check_key==='supplier_invoices'?`<button class="btn-ghost" style="${pad}" onclick="chaseForm('${t.job_id}')">✉ Chase suppliers</button> `:''}<button class="btn-ghost" style="${pad}" onclick="todoDone('${t.id}','${t.job_id}')">✓ Mark done</button>`;
+}
+function pageTodos(){
+  if(PROFILE.role!=='admin') return emptyState('🔒','Mercury staff only','');
+  if(TODOS===null){ todoLoad().then(()=>{ if(CURRENT==='todos') go('todos'); }); return `<div class="card muted" style="padding:18px">Loading to-dos…</div>`; }
+  if(TODOS.error) return `<div class="card" style="padding:14px;color:var(--red)">Could not load the to-dos: ${esc(TODOS.error)}</div>`;
+  if(JOBREG===null && jobCan('jobs.view')){ loadJobRegister().then(()=>{ if(CURRENT==='todos') go('todos'); }); }
+  const opt=(v,l,c)=>`<option value="${v}" ${v===c?'selected':''}>${l}</option>`;
+  const rows=TODOS.filter(t=>TODO_F==='all'||t.status===TODO_F);
+  const open=TODOS.filter(t=>t.status==='open').length;
+  return `<div class="sechead"><h3>✅ To-dos</h3><span class="sub">Things still to do on completed jobs · ${open} open</span><span class="line"></span>
+      <select style="width:auto" onchange="TODO_F=this.value;go('todos')">${opt('open','Open',TODO_F)}${opt('done','Done',TODO_F)}${opt('all','All',TODO_F)}</select>
+      <button class="btn-ghost" onclick="TODOS=null;TODO_N=null;go('todos')">Refresh</button></div>
+    <div class="card" style="padding:6px 8px;overflow-x:auto"><table class="tbl"><thead><tr><th>Job</th><th>To-do</th><th>Added</th><th>Notes</th><th></th></tr></thead><tbody>
+    ${rows.map(t=>{ const j=todoJob(t); return `<tr${t.status==='done'?' style="opacity:.65"':''}>
+      <td><a href="#" onclick="event.preventDefault();todoOpenJob('${t.job_id}')"><b>${esc(j.job_ref||'Job')}</b></a><div class="muted" style="font-size:11.5px">${esc(j.title||'')}${j.client_id?' · '+esc(jobClientName(j.client_id)):''}</div></td>
+      <td>${esc(t.title)}</td>
+      <td style="white-space:nowrap">${jobDate(String(t.created_at||'').slice(0,10))}</td>
+      <td style="font-size:12.5px;max-width:320px">${esc(t.detail||'').replace(/\n/g,'<br>')}${t.status==='done'?`<div class="muted" style="font-size:11.5px">✓ Done ${jobDate(String(t.done_at||'').slice(0,10))}${t.done_note?' — '+esc(t.done_note):''}</div>`:''}</td>
+      <td style="white-space:nowrap;text-align:right">${todoActions(t)}</td></tr>`; }).join('')
+      || `<tr><td colspan="5" class="muted" style="padding:14px">${TODO_F==='open'?'Nothing to do — every completed job is fully closed off. 🎉':'None.'}</td></tr>`}</tbody></table></div>
+    <div class="note" style="margin-top:8px">To-dos are added when a job is completed with checklist items not yet ticked. They don’t stop invoicing.</div>`;
+}
+async function todoOpenJob(id){ if(JOBREG===null) await loadJobRegister(); go('jobreg'); openJobForm(id); }
+async function todoJobBox(jobId){
+  const box=el('jobTodoBox'); if(!box) return;
+  const r=await sb.from('job_actions').select('*').eq('job_id',jobId).order('created_at');
+  if(r.error||!(r.data||[]).length){ box.innerHTML=''; return; }
+  const open=r.data.filter(t=>t.status==='open'), done=r.data.length-open.length;
+  box.className='card'; box.style.cssText='padding:10px 14px;margin-bottom:14px;'+(open.length?'border-left:3px solid var(--amber)':'');
+  box.innerHTML=`<div style="font-weight:700;margin-bottom:6px">✅ To-dos ${open.length?`<span class="chip amber">${open.length} open</span>`:'<span class="chip green">All done</span>'}</div>
+    ${open.map(t=>`<div style="display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--line)"><div style="flex:1;font-size:13px">${esc(t.title)}${t.detail?`<div class="muted" style="font-size:11.5px">${esc(t.detail).replace(/\n/g,'<br>')}</div>`:''}</div><div style="white-space:nowrap">${todoActions(t,true)}</div></div>`).join('')}
+    ${done?`<div class="muted" style="font-size:12px;margin-top:4px">${done} done · <a href="#" onclick="event.preventDefault();TODO_F='done';TODOS=null;closeForm();go('todos')">see all</a></div>`:''}`;
+}
+async function todoDone(id,jobId){
+  const note=prompt('Mark this to-do as done?\n\nAdd a note if you like (e.g. “Invoice received 12/12”):'); if(note===null) return;
+  const r=await sb.from('job_actions').update({status:'done', done_at:new Date().toISOString(), done_by:PROFILE.id, done_note:note.trim()||null}).eq('id',id).select();
+  if(r.error||!r.data||!r.data.length){ alert('Not saved: '+(r.error?r.error.message:'no permission')); return; }
+  TODOS=null; todoBadge(true);
+  if(el('jobTodoBox')) todoJobBox(jobId); if(CURRENT==='todos') go('todos');
+}
+/* chase supplier invoices for a job's POs that aren't fully invoiced */
+async function chaseForm(jobId, afterComplete){
+  const r=await epCall({action:'chaseInvoices', job:jobId});
+  if(!r.ok){ if(!afterComplete) alert(r.message||'Could not check the POs.'); return; }
+  const sups=r.suppliers||[], j=r.job||{};
+  if(!sups.length){ if(!afterComplete) alert('Every PO on this job has been fully invoiced (or closed), so there’s no one to chase.'); return; }
+  billModal('chaseModal', `${afterComplete?'Supplier invoices still to come':'Chase supplier invoices'} · ${esc(j.job_ref||'')}`,
+    `<div style="font-size:13px;margin-bottom:10px">${afterComplete?'You didn’t tick <b>all supplier invoices received</b>. ':''}These suppliers have POs on this job that aren’t fully invoiced. Send them a reminder?</div>
+     ${sups.map(s=>`<label class="card" style="display:flex;gap:10px;align-items:flex-start;padding:9px 12px;margin-bottom:8px;font-weight:400">
+       <input type="checkbox" class="ch_sup" value="${s.id}" ${s.email?'checked':'disabled'} style="width:auto;margin-top:3px">
+       <div style="flex:1;font-size:13px"><b>${esc(s.name)}</b> <span class="muted">${s.email?esc(s.email):'— no email on the supplier record'}</span>
+         ${s.pos.filter(p=>p.left>0.005).map(p=>`<div class="muted" style="font-size:12px">${esc(p.ref)} · PO ${jobMoney(p.total,p.currency)} · not yet invoiced <b>${jobMoney(p.left,p.currency)}</b></div>`).join('')}</div></label>`).join('')}
+     <div class="fld"><label>Add a note to the email (optional)</label><textarea id="ch_note" rows="2" placeholder="e.g. We need these by Friday to close the job."></textarea></div>
+     <div class="muted" style="font-size:12px">Each supplier gets their own email listing their POs. Replies come to you.</div>`,
+    `<button class="btn-ghost" onclick="el('chaseModal').remove()">${afterComplete?'Not now':'Cancel'}</button><button class="btn" id="chGo" onclick="chaseSend('${jobId}')">Send reminder emails</button>`, 600);
+}
+async function chaseSend(jobId){
+  const ids=[...document.querySelectorAll('.ch_sup:checked')].map(c=>c.value);
+  if(!ids.length) return billSay('chaseModal','Tick at least one supplier.');
+  el('chGo').disabled=true; billSay('chaseModal','Sending…');
+  const r=await epCall({action:'chaseInvoices', job:jobId, send:true, suppliers:ids, message:val('ch_note')});
+  if(!r.ok){ el('chGo').disabled=false; return billSay('chaseModal',r.message||'Not sent.'); }
+  const res=r.results||[], ok=res.filter(x=>x.ok);
+  el('chaseModal').querySelector('.modal-b').innerHTML=res.map(x=>`<div style="padding:5px 0;font-size:13px;color:${x.ok?'var(--green)':'var(--red)'}">${x.ok?'✓':'✕'} ${esc(x.name)} — ${esc(x.ok?'sent to '+x.email:x.message)}</div>`).join('');
+  el('chaseModal').querySelector('.modal-foot').innerHTML=`<button class="btn" onclick="el('chaseModal').remove()">Done</button>`;
+  billSay('chaseModal', ok.length?`${ok.length} email${ok.length===1?'':'s'} sent. It’s noted on the job’s to-do.`:'');
+  if(el('jobTodoBox')) todoJobBox(jobId); TODOS=null;
+}
+
+/* ===================================================================
+   CALL-OUT FOLLOW-UPS — email the follow-up contact, and quote it
+   =================================================================== */
+function coStatusFrom(done,fu){ return done?'Completed':(fu?'Follow-up needed':'Not completed'); }
+function coFollowUpEmail(id){ try{ epCall({action:'followUpNotify', id}).then(r=>{ if(r&&!r.ok) console.warn('follow-up email:',r.message); }); }catch(e){} }
+function coQuoteBtn(r){
+  if(VIEW==='client' || !PROFILE || PROFILE.role!=='admin' || !r.follow_up_required || r.follow_up_status==='quoted') return '';
+  if(MYPERMS!==null && !jobCan('quotes.create')) return '';
+  return `<button class="edit-btn" style="border-color:var(--cyan);color:var(--cyan)" onclick="coQuoteFromCallout('${r.id}')" title="Start a quote for the follow-up work">＋ Quote</button> `;
+}
+async function coQuoteFromCallout(id){
+  const rec=(DATA.callouts||[]).find(x=>x.id===id); if(!rec) return alert('Report not found.');
+  if(QUOTES===null) await loadQuotesNow();
+  const reason=String(rec.follow_up_reason||'').trim(), first=reason.split(/[\n.]/)[0].trim();
+  const date=jobDate(String(rec.call_date||rec.submitted_at||'').slice(0,10));
+  const title=('Follow-up: '+[rec.asset_reference||rec.site_name, first].filter(Boolean).join(' – ')).slice(0,90);
+  const desc=[`Follow-up to call-out ${rec.job_number||''} on ${date}${rec.engineer?' (engineer: '+rec.engineer+')':''}.`,
+    reason?`Follow-up needed: ${reason}`:'', rec.fault_description?`Original fault: ${rec.fault_description}`:'',
+    rec.work_carried_out?`Work carried out on the call-out: ${rec.work_carried_out}`:'', rec.parts_used?`Parts used: ${rec.parts_used}`:''].filter(Boolean).join('\n\n');
+  await openQuote(null,false,{callout:rec, q:{client_id:rec.client_id||(CLIENT&&CLIENT.id)||null, title, description:desc,
+    location:[rec.site_name,rec.site_address].filter(Boolean).join(', ')||null}});
+}
+async function coAttachToQuote(rec, saved){
+  try{
+    const blob=await downloadRecordPdf('callout', rec.id, rec, true);
+    const meta=await qUploadCommercial(`quotes/${qRefText(saved)}/attachments`, new File([blob], `Call-out report ${rec.job_number||''}.pdf`.replace(' .pdf','.pdf'), {type:'application/pdf'}));
+    const a=await sb.from('commercial_attachments').insert({quote_id:saved.id, doc_type:'other', title:`Call-out report ${rec.job_number||''}`.trim(), ...meta});
+    if(a.error) console.warn('call-out attachment',a.error);
+  }catch(e){ console.warn('call-out PDF',e); }
+  const u=await sb.from('callout_reports').update({follow_up_status:'quoted', follow_up_quote_id:saved.id}).eq('id',rec.id).select();
+  if(!u.error && u.data && u.data[0]){ const i=(DATA.callouts||[]).findIndex(x=>x.id===rec.id); if(i>=0) DATA.callouts[i]=u.data[0]; }
+}
+async function coOpenQuote(id){ if(QUOTES===null) await loadQuotesNow(); if(!(QUOTES||[]).some(q=>q.id===id)) return alert('That quote isn’t available to you.'); openQuote(id); }
+/* Settings: who receives the follow-up emails */
+function coSettingsCard(){
+  setTimeout(coSettingsLoad,0);
+  return `<div class="card" id="coSetBox" style="padding:12px 14px;margin-bottom:14px"><div style="font-weight:700;margin-bottom:4px">📣 Call-out follow-ups</div><div class="muted" style="font-size:12.5px">Loading…</div></div>`;
+}
+async function coSettingsLoad(){
+  const box=el('coSetBox'); if(!box) return;
+  const r=await epCall({action:'followUpSettings'});
+  if(!r.ok){ box.querySelector('.muted').textContent=r.message||'Could not load.'; return; }
+  box.innerHTML=`<div style="font-weight:700;margin-bottom:4px">📣 Call-out follow-ups</div>
+    <div class="muted" style="font-size:12.5px;margin-bottom:8px">When a call-out report is saved with <b>Follow-up required</b> ticked, an email goes to the address(es) below. Leave it empty to send to Luke James’s platform login.</div>
+    <div class="frow"><div class="fld" style="flex:2"><label>Send follow-up emails to</label><input id="co_fu_to" value="${esc(r.value||'')}" placeholder="e.g. luke@mercuryas.co.uk (separate several with commas)"></div>
+      <div class="fld" style="align-self:flex-end"><button class="btn" style="width:auto" onclick="coSettingsSave()">Save</button></div></div>
+    <div class="muted" style="font-size:12px" id="coSetMsg">${(r.sendsTo||[]).length?'Currently sends to: <b>'+esc(r.sendsTo.join(', '))+'</b>':'<span style="color:var(--amber)">No one will get these emails yet — add an address.</span>'}</div>`;
+}
+async function coSettingsSave(){
+  const r=await epCall({action:'followUpSettings', set:val('co_fu_to')});
+  const m=el('coSetMsg'); if(!r.ok){ if(m) m.innerHTML=`<span style="color:var(--red)">${esc(r.message||'Not saved.')}</span>`; return; }
+  if(m) m.innerHTML=(r.sendsTo||[]).length?'✓ Saved. Sends to: <b>'+esc(r.sendsTo.join(', '))+'</b>':'<span style="color:var(--amber)">Saved, but no one will get these emails — add an address.</span>';
+}
+
 /* ---------- completion checklist ---------- */
 async function openCompleteJob(jobId){
   const j=(JOBREG||[]).find(x=>x.id===jobId)||BILL.job;
@@ -9797,19 +10114,26 @@ async function openCompleteJob(jobId){
      ${!blk.length&&!wrn.length?`<div class="box" style="background:var(--green-soft);border-radius:10px;padding:8px 12px;font-size:13px;margin-bottom:10px">✓ No problems found.</div>`:''}
      ${p?`<div class="card" style="padding:10px 12px;margin-bottom:10px;font-size:13px;display:flex;flex-wrap:wrap;gap:8px 20px"><div>Final value <b>${m(p.revised_value)}</b></div><div>Forecast final cost <b>${m(p.forecast_final_cost)}</b></div><div>Margin <b>${pct(p.forecast_margin)}</b> (expected ${pct(p.expected_margin)})</div><div>${ragChip(p.rag)}</div></div>`:''}
      <div style="font-weight:700;margin:6px 0">Confirm each item</div>
-     ${COMPLETION_CHECKS.map(c=>`<label style="display:flex;gap:10px;align-items:flex-start;padding:5px 0;font-size:13.5px"><input type="checkbox" class="cj_chk" data-k="${c[0]}" style="width:auto;margin-top:3px" onchange="billCheckReady()"> <span>${esc(c[1])}</span></label>`).join('')}
+     <div class="muted" style="font-size:12px;margin:-2px 0 4px">Anything you can’t tick yet becomes a <b>to-do</b> on the job, so you can still complete it.</div>
+     ${COMPLETION_CHECKS.map(c=>`<label style="display:flex;gap:10px;align-items:flex-start;padding:5px 0;font-size:13.5px"><input type="checkbox" class="cj_chk" data-k="${c[0]}" style="width:auto;margin-top:3px" onchange="billCheckReady()"> <span>${esc(c[1])} <span class="chip amber cj_todo" style="font-size:10.5px;margin-left:4px">to-do</span></span></label>`).join('')}
      <div class="fld" style="margin-top:8px"><label>Notes${wrn.length?' <span class="req">*</span>':''}</label><textarea id="cj_notes" rows="2" placeholder="${wrn.length?'Explain the warnings above':'Optional'}"></textarea></div>
      <div class="muted" style="font-size:12px">Completing records these figures, sets the job to <b>Ready to invoice</b> and readies the final invoice for whatever has not yet been billed. A Director can reopen it if needed.</div>`,
-    `<button class="btn-ghost" onclick="el('compModal').remove()">Cancel</button><button class="btn" id="cjSave" disabled ${blk.length?'data-blocked="1"':''} onclick="billCompleteSave('${jobId}')">Complete job</button>`, 680);
+    `<button class="btn-ghost" onclick="el('compModal').remove()">Cancel</button><button class="btn" id="cjSave" ${blk.length?'disabled data-blocked="1"':''} onclick="billCompleteSave('${jobId}')">Complete job</button>`, 680);
+  billCheckReady();
 }
-function billCheckReady(){ const b=el('cjSave'); if(!b) return; b.disabled=!!b.dataset.blocked || [...document.querySelectorAll('.cj_chk')].some(c=>!c.checked); }
+function billCheckReady(){ const b=el('cjSave'); if(!b) return; b.disabled=!!b.dataset.blocked;
+  const left=[...document.querySelectorAll('.cj_chk')].filter(c=>{ const t=c.parentElement.querySelector('.cj_todo'); if(t) t.style.display=c.checked?'none':''; return !c.checked; }).length;
+  b.textContent=left?`Complete job with ${left} to-do${left===1?'':'s'}`:'Complete job'; }
 async function billCompleteSave(jobId){
   const checks={}; document.querySelectorAll('.cj_chk').forEach(c=>checks[c.dataset.k]=c.checked);
   el('cjSave').disabled=true; billSay('compModal','Completing…');
-  const r=await sb.rpc('complete_job',{p_job:jobId, p_checks:checks, p_notes:el('cj_notes').value.trim()||null});
+  const labels={}; COMPLETION_CHECKS.forEach(c=>labels[c[0]]=c[1]);
+  const missing=Object.keys(checks).filter(k=>!checks[k]);
+  const r=await sb.rpc('complete_job_flex',{p_job:jobId, p_checks:checks, p_notes:el('cj_notes').value.trim()||null, p_labels:labels});
   if(r.error){ el('cjSave').disabled=false; return billSay('compModal','Not completed: '+billErr(r.error)); }
-  el('compModal').remove(); await billReloadJob(jobId);
-  reopenJobAfter(jobId,'✓ Job completed — now Ready to invoice. Record the final Xero invoice below.');
+  el('compModal').remove(); await billReloadJob(jobId); TODOS=null; todoBadge(true);
+  reopenJobAfter(jobId,'✓ Job completed — now Ready to invoice.'+(missing.length?` ${missing.length} to-do${missing.length===1?' was':'s were'} added to the job.`:'')+' Record the final Xero invoice below.');
+  if(missing.includes('supplier_invoices')) setTimeout(()=>chaseForm(jobId,true),400);
 }
 async function billReopen(jobId){
   const reason=prompt('Reopen this job? It goes back to Live and the final invoice goes back to planned.\n\nReason:'); if(reason===null) return;
@@ -10723,7 +11047,7 @@ function pageSettings(){
     staff=`${pw}${note}<div class="card" style="padding:8px 10px;overflow-x:auto"><table class="tbl"><thead><tr><th>Name</th><th>Role</th><th>Last signed in</th><th>Status</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="5" class="muted" style="padding:12px">No staff users yet.</td></tr>'}</tbody></table></div>
       <div class="muted" style="font-size:12px;margin-top:8px">Roles: ${roles.map(r=>`<b>${esc(r.name)}</b>${r.description?' — '+esc(r.description):''}`).join(' · ')}. Client and supplier logins are managed on the client’s or supplier’s own page.</div>`;
   }
-  return `<div class="sechead"><h3>⚙ Settings</h3><span class="line"></span></div>${tmCard}${mine}
+  return `<div class="sechead"><h3>⚙ Settings</h3><span class="line"></span></div>${tmCard}${coSettingsCard()}${mine}
     <div class="sechead"><h3>👥 Staff users</h3><span class="sub">Directors and System Admin</span><span class="line"></span>${ST?`<button class="btn" style="width:auto" onclick="stAddForm()">＋ Add staff user</button>`:''}<button class="btn-ghost" onclick="stReload()">Refresh</button></div>${staff}${etplHtml()}`;
 }
 async function stMyPassword(){
@@ -12411,7 +12735,7 @@ async function stpPack(wid){
    timeline); the Shift Rota built from the job Team tabs.
    =================================================================== */
 
-const CO_STATUSES=['Logged','Attending','On site','Completed','Follow-up needed'];
+const CO_STATUSES=['Completed','Not completed','Follow-up needed'];
 let RPT={client:null, jobs:null, people:null, type:null, edit:null};
 let CJOBS={client:null, list:null, loading:false};
 
@@ -12539,7 +12863,8 @@ function rptFiltered(type, rows){
     if(f.eng && !String(r.engineer||'').toLowerCase().includes(f.eng.toLowerCase())) return false;
     if(f.from && d<f.from) return false;
     if(f.to && d>f.to) return false;
-    if(f.status && String(r.status||'')!==f.status) return false;
+    if(f.status==='__fu'){ if(!(r.follow_up_required && r.follow_up_status!=='quoted')) return false; }
+    else if(f.status && String(r.status||'')!==f.status) return false;
     if(f.disc && r.discipline!==f.disc) return false;
     return true;
   });
@@ -12556,7 +12881,7 @@ function rptFilterBar(type, rows){
     <label style="font-size:12.5px">From <input type="date" style="width:auto" value="${esc(f.from||'')}" onchange="rptSet('${type}','from',this.value)"></label>
     <label style="font-size:12.5px">To <input type="date" style="width:auto" value="${esc(f.to||'')}" onchange="rptSet('${type}','to',this.value)"></label>
     ${type==='install'?`<select style="width:auto" onchange="rptSet('install','disc',this.value)">${opt('','All disciplines',f.disc||'')}${DISCIPLINES.map(d=>opt(d,d,f.disc)).join('')}</select>`:
-      `<select style="width:auto" onchange="rptSet('${type}','status',this.value)">${opt('','All statuses',f.status||'')}${(type==='callout'?CO_STATUSES:[]).concat(statuses).filter((v,i,a)=>a.indexOf(v)===i).map(s=>opt(s,s,f.status)).join('')}</select>`}
+      `<select style="width:auto" onchange="rptSet('${type}','status',this.value)">${opt('','All statuses',f.status||'')}${type==='callout'?opt('__fu','Needs a follow-up quote',f.status||''):''}${(type==='callout'?CO_STATUSES:[]).concat(statuses).filter((v,i,a)=>a.indexOf(v)===i).map(s=>opt(s,s,f.status)).join('')}</select>`}
     ${Object.values(f).some(Boolean)?`<button class="btn-ghost" style="padding:5px 10px" onclick="RF['${type}']={};go(CURRENT)">Clear</button>`:''}</div>`;
 }
 function rptJobCell(type, r){
@@ -12579,11 +12904,15 @@ async function rptLinkSave(type, id){
   el('rlModal').remove(); await loadClientData(); go(CURRENT);
 }
 function coStatusCell(r){
-  if(VIEW==='client' || !isEditor()) return `<span class="chip ${coStatusCls(r.status)}">${esc(r.status||'')}</span>`;
-  const list=CO_STATUSES.includes(r.status)||!r.status?CO_STATUSES:[r.status].concat(CO_STATUSES);
-  return `<select style="width:auto;padding:4px 8px;font-size:12px" onchange="coSetStatus('${r.id}',this.value,this)">${list.map(s=>`<option ${s===r.status?'selected':''}>${esc(s)}</option>`).join('')}</select>`;
+  const st=`<span class="chip ${coStatusCls(r.status)}">${esc(r.status||'')}</span>`;
+  if(!r.follow_up_required) return st;
+  const staff=VIEW!=='client' && PROFILE.role==='admin';
+  const fu=r.follow_up_status==='quoted'
+    ? `<span class="chip green" style="font-size:10.5px">Follow-up quoted</span>${staff&&r.follow_up_quote_id?` <a href="#" style="font-size:11.5px" onclick="event.preventDefault();coOpenQuote('${r.follow_up_quote_id}')">Open quote</a>`:''}`
+    : (r.status==='Follow-up needed'?'':`<span class="chip amber" style="font-size:10.5px">Follow-up needed</span>`);
+  return `${st}${fu?`<div style="margin-top:4px">${fu}</div>`:''}${staff&&r.follow_up_reason?`<div class="muted" style="font-size:11px;max-width:220px;margin-top:2px">${esc(String(r.follow_up_reason).slice(0,120))}</div>`:''}`;
 }
-function coStatusCls(s){ return s==='Completed'?'green':s==='Follow-up needed'?'amber':s==='On site'?'cyan':s==='Attending'?'violet':'grey'; }
+function coStatusCls(s){ return s==='Completed'?'green':s==='Follow-up needed'?'amber':s==='Not completed'?'red':s==='On site'?'cyan':s==='Attending'?'violet':'grey'; }
 async function coSetStatus(id, s, sel){
   const r=await sb.from('callout_reports').update({status:s}).eq('id',id).select();
   if(r.error||!r.data||!r.data.length){ alert('Not saved: '+(r.error?r.error.message:'no permission')); await loadClientData(); go(CURRENT); return; }
