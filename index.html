@@ -4408,7 +4408,7 @@ function prefillForm(type, r){
   }[type]||{};
   Object.keys(map).forEach(id=>{ if(id==='f_engineer') return; const e=el(id); if(e && r[map[id]]!=null) e.value=r[map[id]]; });
   engMultiSet('f_engineer', r.engineer);
-  if(type==='callout'){ const c=el('f_followup'); if(c){ c.checked=!!r.follow_up_required; el('f_fu_box').style.display=c.checked?'':'none'; }
+  if(type==='callout'){ const c=el('f_followup'); if(c){ c.checked=coNeedsFu(r); el('f_fu_box').style.display=c.checked?'':'none'; }
     const d=el('f_done'); if(d) d.checked=r.job_completed!=null?!!r.job_completed:/complete|closed/i.test(String(r.status||'')); }
   if(type==='shift'){ const c=el('f_nearmiss'); if(c) c.checked=(r.near_miss==='Yes'||r.near_miss===true); }
 }
@@ -10048,10 +10048,11 @@ async function chaseSend(jobId){
 /* ===================================================================
    CALL-OUT FOLLOW-UPS — email the follow-up contact, and quote it
    =================================================================== */
+function coNeedsFu(r){ return !!r.follow_up_required || r.status==='Follow-up needed'; }
 function coStatusFrom(done,fu){ return done?'Completed':(fu?'Follow-up needed':'Not completed'); }
 function coFollowUpEmail(id){ try{ epCall({action:'followUpNotify', id}).then(r=>{ if(r&&!r.ok) console.warn('follow-up email:',r.message); }); }catch(e){} }
 function coQuoteBtn(r){
-  if(VIEW==='client' || !PROFILE || PROFILE.role!=='admin' || !r.follow_up_required || r.follow_up_status==='quoted') return '';
+  if(VIEW==='client' || !PROFILE || PROFILE.role!=='admin' || !coNeedsFu(r) || r.follow_up_status==='quoted') return '';
   if(MYPERMS!==null && !jobCan('quotes.create')) return '';
   return `<button class="edit-btn" style="border-color:var(--cyan);color:var(--cyan)" onclick="coQuoteFromCallout('${r.id}')" title="Start a quote for the follow-up work">＋ Quote</button> `;
 }
@@ -10074,7 +10075,7 @@ async function coAttachToQuote(rec, saved){
     const a=await sb.from('commercial_attachments').insert({quote_id:saved.id, doc_type:'other', title:`Call-out report ${rec.job_number||''}`.trim(), ...meta});
     if(a.error) console.warn('call-out attachment',a.error);
   }catch(e){ console.warn('call-out PDF',e); }
-  const u=await sb.from('callout_reports').update({follow_up_status:'quoted', follow_up_quote_id:saved.id}).eq('id',rec.id).select();
+  const u=await sb.from('callout_reports').update({follow_up_required:true, follow_up_status:'quoted', follow_up_quote_id:saved.id}).eq('id',rec.id).select();
   if(!u.error && u.data && u.data[0]){ const i=(DATA.callouts||[]).findIndex(x=>x.id===rec.id); if(i>=0) DATA.callouts[i]=u.data[0]; }
 }
 async function coOpenQuote(id){ if(QUOTES===null) await loadQuotesNow(); if(!(QUOTES||[]).some(q=>q.id===id)) return alert('That quote isn’t available to you.'); openQuote(id); }
@@ -12863,7 +12864,7 @@ function rptFiltered(type, rows){
     if(f.eng && !String(r.engineer||'').toLowerCase().includes(f.eng.toLowerCase())) return false;
     if(f.from && d<f.from) return false;
     if(f.to && d>f.to) return false;
-    if(f.status==='__fu'){ if(!(r.follow_up_required && r.follow_up_status!=='quoted')) return false; }
+    if(f.status==='__fu'){ if(!(coNeedsFu(r) && r.follow_up_status!=='quoted')) return false; }
     else if(f.status && String(r.status||'')!==f.status) return false;
     if(f.disc && r.discipline!==f.disc) return false;
     return true;
@@ -12905,7 +12906,7 @@ async function rptLinkSave(type, id){
 }
 function coStatusCell(r){
   const st=`<span class="chip ${coStatusCls(r.status)}">${esc(r.status||'')}</span>`;
-  if(!r.follow_up_required) return st;
+  if(!coNeedsFu(r)) return st;
   const staff=VIEW!=='client' && PROFILE.role==='admin';
   const fu=r.follow_up_status==='quoted'
     ? `<span class="chip green" style="font-size:10.5px">Follow-up quoted</span>${staff&&r.follow_up_quote_id?` <a href="#" style="font-size:11.5px" onclick="event.preventDefault();coOpenQuote('${r.follow_up_quote_id}')">Open quote</a>`:''}`
